@@ -106,6 +106,16 @@
         </details>
 
         <details>
+          <summary>Can I download a TikTok video without logging in?</summary>
+          <p>
+            Yes, for public videos. MoliDowloader reads TikTok's <strong>official public player data</strong> for the video, picks the best available quality, and downloads the MP4 without watermark: no account, no login, no browser extension.
+          </p>
+          <p>
+            Private, friends-only, or age-restricted posts still need the session cookies described under <em>Protected sites</em>.
+          </p>
+        </details>
+
+        <details>
           <summary>Can I download multiple videos at the same time?</summary>
           <p>
             Absolutely! Switch to <strong>Advanced</strong> mode (via the button in the top right) and you can paste <strong>multiple links together</strong> (one per line). The app will manage the queue, downloading up to 8 in parallel at the maximum speed allowed by your connection.
@@ -178,8 +188,9 @@
             If content is visible only to subscribers (e.g. private videos on Facebook, Instagram, or age-restricted content on YouTube):
           </p>
           <ul>
-            <li>In MoliDowloader's settings you can enable the <strong>Browser Cookie Fallback</strong> option.</li>
-            <li>The app will temporarily read the session cookies of the browser already open on your PC (e.g. Chrome, Edge, Firefox, Brave) to download the authorized video, without making you re-enter passwords or credentials.</li>
+            <li>In MoliDowloader's settings keep <strong>Use cookies if needed</strong> enabled, or pick a specific browser profile under <em>Cookies from browser</em>.</li>
+            <li>The app reads the session cookies of <strong>every installed browser and every profile</strong> (Chrome, Edge, Brave, Vivaldi, Chromium, Opera, Firefox), newest session first, and retries TikTok, Instagram and login-only posts with the matching User-Agent.</li>
+            <li>Profiles protected by Chrome's app-bound encryption are skipped automatically and the other profiles are used. If a browser is open, its cookie file stays locked: close it (or pick another profile under <em>Cookies from browser</em>) and press Retry.</li>
           </ul>
         </details>
       </div>

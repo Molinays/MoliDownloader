@@ -1,5 +1,7 @@
 <div align="center">
 
+<img src="build/icon.png" alt="MoliDowloader icon" width="112" />
+
 # MoliDowloader (Windows)
 
 **UNIVERSAL DOWNLOADER, EDITOR & VIDEO COMPRESSOR**  
@@ -8,7 +10,7 @@
 The ultimate 100% local Windows suite to download from 1000+ sites, trim and edit your clips, and compress them with extreme GPU acceleration.
 
 [![Platform](https://img.shields.io/badge/Platform-Windows_10_%7C_11_(x64)-0078D6?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/Molinays/MoliDownloader/releases/latest)
-[![Version](https://img.shields.io/badge/Version-v3.5.0-2563EB?style=for-the-badge)](https://github.com/Molinays/MoliDownloader/releases/latest)
+[![Version](https://img.shields.io/badge/Version-v3.6.0-2563EB?style=for-the-badge)](https://github.com/Molinays/MoliDownloader/releases/latest)
 [![Engine](https://img.shields.io/badge/yt--dlp_%2B_FFmpeg-Native-1E293B?style=for-the-badge)](https://ffmpeg.org)
 [![License](https://img.shields.io/badge/License-MIT-10B981?style=for-the-badge)](LICENSE)
 
@@ -30,6 +32,15 @@ The ultimate 100% local Windows suite to download from 1000+ sites, trim and edi
 
 ---
 
+## Novità in 3.6.0
+
+- **TikTok pubblici senza login.** L'app legge i dati del player pubblico ufficiale di TikTok e scarica direttamente il miglior MP4, senza watermark e senza dover accedere. I video privati o riservati continuano a usare i cookie.
+- **Cookie da tutti i browser e da tutti i profili.** Chrome, Edge, Brave, Vivaldi, Chromium, Opera e Firefox vengono rilevati con i loro profili reali; ogni profilo viene provato con lo User-Agent corrispondente, così TikTok e gli altri siti non rifiutano più la sessione. Un profilo protetto o bloccato non ferma gli altri.
+- **yt-dlp 2026.11.23 incluso**, con scelta automatica del binario più recente tra quello nel pacchetto e quello scaricato dall'app.
+- **Nuova icona**, percorsi con emoji e accenti corretti e messaggi di errore più chiari quando un browser aperto blocca i cookie.
+
+---
+
 ## Perché scegliere MoliDowloader?
 
 - **Tutto in Uno:** Non hai bisogno di 10 programmi diversi. Scarica, taglia, monta e comprimi tutto dalla stessa interfaccia.
@@ -45,7 +56,7 @@ The ultimate 100% local Windows suite to download from 1000+ sites, trim and edi
 ### 1. Downloader Universale
 - **Supporto Totale:** yt-dlp integrato per oltre 1000 siti (video fino a 4K, audio MP3, M4A, Opus, FLAC, WAV).
 - **Siti Protetti:** Risoluzione integrata per player protetti come StreamingCommunity e VixCloud, con estrazione automatica del flusso HLS.
-- **Funzioni Avanzate:** Playlist, sottotitoli, incorporamento metadati/copertina, SponsorBlock, geo-bypass, proxy, cookie da browser e limitazione della velocità.
+- **Funzioni Avanzate:** Playlist, sottotitoli, incorporamento metadati/copertina, SponsorBlock, geo-bypass, proxy, cookie da tutti i browser e i loro profili (con User-Agent coerente) e limitazione della velocità.
 
 ### 2. Editor Video e Audio
 - **Timeline Completa:** Taglio, divisione, riordino drag & drop, velocità (0.5x - 2x), volume (0-200%), fade in/out e musica di sottofondo.
@@ -82,8 +93,6 @@ MoliDowloader è distribuito con licenza **MIT**.
 <div align="center">
   
 **Copyright © 2026 Molinays. Tutti i diritti riservati.**
-
-- ovviamente autoassegnata perché io posso
   
 *Le dipendenze di terze parti (yt-dlp, FFmpeg, Electron) mantengono le rispettive licenze.*
 
