@@ -10,7 +10,7 @@
 The ultimate 100% local Windows suite to download from 1000+ sites, trim and edit your clips, and compress them with extreme GPU acceleration.
 
 [![Platform](https://img.shields.io/badge/Platform-Windows_10_%7C_11_(x64)-0078D6?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/Molinays/MoliDownloader/releases/latest)
-[![Version](https://img.shields.io/badge/Version-v3.6.0-2563EB?style=for-the-badge)](https://github.com/Molinays/MoliDownloader/releases/latest)
+[![Version](https://img.shields.io/badge/Version-v3.6.1-2563EB?style=for-the-badge)](https://github.com/Molinays/MoliDownloader/releases/latest)
 [![Engine](https://img.shields.io/badge/yt--dlp_%2B_FFmpeg-Native-1E293B?style=for-the-badge)](https://ffmpeg.org)
 [![License](https://img.shields.io/badge/License-MIT-10B981?style=for-the-badge)](LICENSE)
 
@@ -23,77 +23,98 @@ The ultimate 100% local Windows suite to download from 1000+ sites, trim and edi
 
 | Package | Format | Architecture | Direct Link |
 | :--- | :--- | :--- | :--- |
-| **Windows Installer** | NSIS Setup `.exe` | Windows 10 / 11 (x64) | [Vai alle Release](https://github.com/Molinays/MoliDownloader/releases/latest) |
-| **Standalone Portable** | Portable `.exe` | Windows 10 / 11 (x64) | [Vai alle Release](https://github.com/Molinays/MoliDownloader/releases/latest) |
+| **Windows Installer** | NSIS Setup `.exe` | Windows 10 / 11 (x64) | [Go to Releases](https://github.com/Molinays/MoliDownloader/releases/latest) |
+| **Standalone Portable** | Portable `.exe` | Windows 10 / 11 (x64) | [Go to Releases](https://github.com/Molinays/MoliDownloader/releases/latest) |
 
-*Nessuna installazione richiesta per la versione portable. L'installer include l'auto-updater integrato per scaricare automaticamente le nuove versioni.*
+*No installation required for the portable build. The installer includes the built-in auto-updater, which downloads new versions automatically.*
 
 </div>
 
 ---
 
-## Novità in 3.6.0
+## What's new in 3.6.1
 
-- **TikTok pubblici senza login.** L'app legge i dati del player pubblico ufficiale di TikTok e scarica direttamente il miglior MP4, senza watermark e senza dover accedere. I video privati o riservati continuano a usare i cookie.
-- **Cookie da tutti i browser e da tutti i profili.** Chrome, Edge, Brave, Vivaldi, Chromium, Opera e Firefox vengono rilevati con i loro profili reali; ogni profilo viene provato con lo User-Agent corrispondente, così TikTok e gli altri siti non rifiutano più la sessione. Un profilo protetto o bloccato non ferma gli altri.
-- **yt-dlp 2026.11.23 incluso**, con scelta automatica del binario più recente tra quello nel pacchetto e quello scaricato dall'app.
-- **Nuova icona**, percorsi con emoji e accenti corretti e messaggi di errore più chiari quando un browser aperto blocca i cookie.
-
----
-
-## Perché scegliere MoliDowloader?
-
-- **Tutto in Uno:** Non hai bisogno di 10 programmi diversi. Scarica, taglia, monta e comprimi tutto dalla stessa interfaccia.
-- **Download Universale:** Supporta oltre 1000 siti (YouTube, TikTok, Instagram, X, Twitch, ecc.) fino a 4K e audio in vari formati, con gestione di playlist, sottotitoli e SponsorBlock.
-- **Accelerazione Hardware Reale:** Scansione e test reali delle tue GPU (NVENC, QSV, AMF, VideoToolbox). Usa la potenza della scheda video per compressioni fino a 4 volte più veloci.
-- **100% Locale e Privacy:** Tutto avviene offline sul tuo PC. Nessun upload cloud, nessun limite di dimensione, nessun tracciamento.
-- **Zero Configurazione:** FFmpeg, ffprobe e yt-dlp sono già inclusi nel pacchetto. L'app rileva il tuo hardware e suggerisce le impostazioni migliori.
+- **New minimal icon.** A flat blue tile with a single download glyph: sharp at 16 px in the taskbar and clean at 512 px on the desktop.
+- **English documentation and website.** README, site pages and the store copy now use one language throughout.
+- **Cleaner repository.** One-off development scripts and stale build artifacts were removed, so the project is smaller and easier to follow.
 
 ---
 
-## Funzioni Principali
+## What was new in 3.6.0
 
-### 1. Downloader Universale
-- **Supporto Totale:** yt-dlp integrato per oltre 1000 siti (video fino a 4K, audio MP3, M4A, Opus, FLAC, WAV).
-- **Siti Protetti:** Risoluzione integrata per player protetti come StreamingCommunity e VixCloud, con estrazione automatica del flusso HLS.
-- **Funzioni Avanzate:** Playlist, sottotitoli, incorporamento metadati/copertina, SponsorBlock, geo-bypass, proxy, cookie da tutti i browser e i loro profili (con User-Agent coerente) e limitazione della velocità.
-
-### 2. Editor Video e Audio
-- **Timeline Completa:** Taglio, divisione, riordino drag & drop, velocità (0.5x - 2x), volume (0-200%), fade in/out e musica di sottofondo.
-- **Anteprima e Scorciatoie:** Anteprima dell'intero montaggio, scorciatoie da tastiera (Spazio, S per dividere, Ctrl+Z per annullare) e waveform interattiva.
-- **Export Flessibile:** MP4, MKV, M4A. Risoluzione originale, 1080p, 720p o formati verticali (9:16 per Reels/TikTok).
-
-### 3. Compressore in stile HandBrake
-- **Encoder Multipli:** x264, x265, VP9, AV1 e accelerazione hardware (NVENC, QSV, AMF).
-- **Controllo Totale:** CRF, bitrate variabile/costante, 2-passate, crop automatico, deinterlaccia, riduzione rumore, normalizzazione volume e burn-in dei sottotitoli.
-- **Stima e Target:** Stima in tempo reale del peso finale e modalità "Dimensione Target" (es. per far rientrare un video nei limiti di Discord o altri social).
+- **Public TikTok without login.** The app reads TikTok's official public player data and downloads the best MP4 directly, without a watermark and without signing in. Private or restricted videos still use cookies.
+- **Cookies from every browser and profile.** Chrome, Edge, Brave, Vivaldi, Chromium, Opera and Firefox are detected together with their real profiles; each profile is tried with the matching User-Agent, so TikTok and other sites no longer reject the session. A protected or locked profile does not stop the others.
+- **yt-dlp 2026.11.23 bundled**, and the newest binary is picked automatically between the packaged one and the one downloaded by the app.
+- **Better paths and messages**: emoji and accented filenames are kept intact, and the app explains clearly when an open browser is locking its cookies.
 
 ---
 
-## Requisiti di Sistema
+## Why MoliDowloader?
 
-| Componente | Requisito |
+- **All in one:** You do not need 10 different programs. Download, trim, edit and compress from the same window.
+- **Universal download:** Over 1000 sites (YouTube, TikTok, Instagram, X, Twitch and more) up to 4K and many audio formats, with playlists, subtitles and SponsorBlock.
+- **Real hardware acceleration:** Real scans and tests of your GPUs (NVENC, QSV, AMF, VideoToolbox), using the graphics card for compressions up to 4x faster.
+- **100% local and private:** Everything runs offline on your PC. No cloud uploads, no size limits, no tracking.
+- **Zero configuration:** FFmpeg, ffprobe and yt-dlp are bundled. The app detects your hardware and suggests the best settings.
+
+---
+
+## Main features
+
+### 1. Universal downloader
+- **Full coverage:** Built-in yt-dlp for 1000+ sites (video up to 4K; audio in MP3, M4A, Opus, FLAC, WAV).
+- **Protected sites:** Built-in resolution for protected players such as StreamingCommunity and VixCloud, with automatic HLS stream extraction.
+- **Advanced options:** Playlists, subtitles, metadata and thumbnail embedding, SponsorBlock, geo-bypass, proxy, cookies from every browser and profile (with a matching User-Agent), and speed limiting.
+
+### 2. Video and audio editor
+- **Full timeline:** Trim, split, drag-and-drop reordering, speed (0.5x - 2x), volume (0-200%), fade in/out and background music.
+- **Preview and shortcuts:** Preview the whole edit, keyboard shortcuts (Space, S to split, Ctrl+Z to undo) and an interactive waveform.
+- **Flexible export:** MP4, MKV, M4A. Original resolution, 1080p, 720p or vertical formats (9:16 for Reels and TikTok).
+
+### 3. HandBrake-style compressor
+- **Multiple encoders:** x264, x265, VP9, AV1 and hardware acceleration (NVENC, QSV, AMF).
+- **Full control:** CRF, variable/constant bitrate, two passes, auto crop, deinterlace, noise reduction, volume normalization and subtitle burn-in.
+- **Estimate and target:** Live final-size estimate and a "Target size" mode (for example to keep a video inside Discord or other social limits).
+
+---
+
+## System requirements
+
+| Component | Requirement |
 | :--- | :--- |
-| **Sistema Operativo** | Windows 10 / 11 (64-bit) |
-| **Dipendenze** | Nessuna (FFmpeg, yt-dlp e ffprobe sono inclusi nell'app) |
-| **Hardware** | Consigliata GPU dedicata (NVIDIA, AMD o Intel) per la compressione accelerata |
+| **Operating system** | Windows 10 / 11 (64-bit) |
+| **Dependencies** | None (FFmpeg, yt-dlp and ffprobe are bundled with the app) |
+| **Hardware** | A dedicated GPU (NVIDIA, AMD or Intel) is recommended for accelerated compression |
 
 ---
 
-## Licenza e Termini d'Uso
+## Build from source
 
-MoliDowloader è distribuito con licenza **MIT**. 
+```bash
+npm install
+npm start      # run the app
+npm test       # resolver test suite
+npm run dist   # build installer and portable exe into release/
+```
 
-- **Uso Personale e Commerciale:** Sei libero di usare l'applicazione per i tuoi progetti.
-- **Codice Sorgente:** Questo repository pubblico distribuisce **solo i file eseguibili**. Il codice sorgente non è pubblico.
-- I dettagli legali completi sono specificati nel documento [LICENSE](LICENSE).
+Requirements: Node.js 22+ and npm. The Windows build targets x64 and produces `release/MoliDowloader-Setup-<version>.exe` plus `release/MoliDowloader-<version>.exe`.
+
+---
+
+## License and terms
+
+MoliDowloader is distributed under the **MIT** license.
+
+- **Personal and commercial use:** You are free to use the application for your own projects.
+- **Source code:** This public repository distributes **only the executables**. The source code is not public.
+- Full legal details are in the [LICENSE](LICENSE) document.
 
 ---
 
 <div align="center">
   
-**Copyright © 2026 Molinays. Tutti i diritti riservati.**
+**Copyright © 2026 Molinays. All rights reserved.**
   
-*Le dipendenze di terze parti (yt-dlp, FFmpeg, Electron) mantengono le rispettive licenze.*
+*Third-party dependencies (yt-dlp, FFmpeg, Electron) keep their respective licenses.*
 
 </div>
