@@ -5,7 +5,7 @@
 <head>
   <meta charset="UTF-8">
   <meta http-equiv="Content-Security-Policy"
-    content="default-src 'self' file: data:; script-src 'self' file:; style-src 'self' 'unsafe-inline' file: https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' file: data: blob:; media-src 'self' file: data: blob:; connect-src 'self' https://fonts.googleapis.com https://fonts.gstatic.com">
+    content="default-src 'self' file: data:; script-src 'self' file:; style-src 'self' 'unsafe-inline' file:; img-src 'self' file: data: blob:; media-src 'self' file: data: blob:; connect-src 'self'">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>MoliDowloader</title>
   <link rel="stylesheet" href="style.css">
@@ -14,9 +14,6 @@
 
 <body class="loaded">
   
-  <div class="grid-bg"></div>
-  <div id="particles-container"></div>
-
   <div class="app">
     <header>
       <div class="logo">
@@ -26,7 +23,6 @@
         </svg>
       </div>
       <span class="logo-text">MoliDowloader</span>
-      <span class="badge">Desktop</span>
 
       <nav class="view-tabs" aria-label="Sections">
         <button class="view-tab active" data-view="download">Download</button>
@@ -49,13 +45,15 @@
       <!-- Easy mode: tre passaggi, nessuna impostazione da capire. -->
       <section id="ezPanel" class="ez-panel" aria-label="Easy download">
         <div class="ez-head">
-          <span class="ez-kicker">Easy mode</span>
           <h1>Download a video or a song</h1>
           <p class="ez-lead">Paste a link, choose what you want, press Download. That's all.</p>
         </div>
 
         <div class="ez-card">
-          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;"><label class="ez-step" for="ezUrl" style="margin-bottom:0;"><span class="ez-step-num">1</span> Paste the link here</label><button id="ezPasteBtn" class="btn-sm ez-paste-btn" type="button" title="Paste from clipboard">Paste</button></div>
+          <div class="ez-link-head">
+            <label class="ez-step" for="ezUrl"><span class="ez-step-num">1</span> Paste the link here</label>
+            <button id="ezPasteBtn" class="btn-sm" type="button" title="Paste from clipboard">Paste</button>
+          </div>
           <textarea id="ezUrl" class="ez-input" rows="3" autocomplete="off" spellcheck="false"
             placeholder="https://www.youtube.com/watch?v=... or any video/music link"></textarea>
           <div class="ez-help">YouTube, TikTok, Instagram, Facebook, Twitch, Spotify, and 1000+ other sites.</div>
@@ -94,7 +92,7 @@
 
           <div class="ez-step"><span class="ez-step-num">3</span> Start downloading</div>
           <button id="ezDownloadBtn" class="ez-download" type="button">Download</button>
-          <div class="ez-tip">No account or browser extension needed. If a site requires login, the app tries your browser cookies automatically.</div>
+          <div class="ez-tip">If a site asks you to log in (TikTok and Instagram often do), you can sign in from the error message.</div>
         </div>
       </section>
 
@@ -105,18 +103,7 @@
               placeholder="Paste one or more links: YouTube, TikTok, Instagram, Facebook, X, Vimeo, Twitch, SoundCloud, and 1000+ other sites..."></textarea>
             <button id="dlBtn" class="btn-dl">Download</button>
           </div>
-          <div class="site-chips">
-            <span class="chip">YouTube</span>
-            <span class="chip">TikTok</span>
-            <span class="chip">Instagram</span>
-            <span class="chip">Facebook</span>
-            <span class="chip">X / Twitter</span>
-            <span class="chip">Vimeo</span>
-            <span class="chip">Twitch</span>
-            <span class="chip">SoundCloud</span>
-            <span class="chip muted">+1000 sites</span>
-          </div>
-          <div class="url-hint">One link per line. The app finds the video automatically: if a site hides it behind a player or requires login, it retries with your browser cookies. No extension needed.</div>
+          <div class="url-hint">One link per line. If a site hides the video behind a player, the app looks for it; if it asks you to log in, you can sign in from the error message.</div>
           <div id="linkInfo" class="link-info" hidden></div>
         </div>
 
@@ -255,7 +242,7 @@
           <details class="settings-group">
             <summary>
               <span class="group-title">Access and network</span>
-              <span class="group-note">Cookies and proxy</span>
+              <span class="group-note">Sign-in, cookies and proxy</span>
             </summary>
             <div class="group-body">
               <div class="settings-grid">
@@ -270,7 +257,8 @@
                   <input id="proxy" type="text" placeholder="socks5://127.0.0.1:1080">
                 </div>
               </div>
-              <div class="group-hint">The app reads cookies from every installed browser and every profile (Chrome, Edge, Brave, Vivaldi, Opera, Firefox), newest session first and with the matching User-Agent: that is what unlocks TikTok, Instagram and login-only posts. If a browser is open its cookie file can be locked: close it, or pick another profile here.</div>
+              <div class="group-hint">Browser cookies work with Firefox. Chrome, Edge and other Chromium browsers usually keep theirs locked on Windows, so for login-only videos sign in here instead. The session stays on this computer.</div>
+              <div class="account-list" data-accounts-list></div>
             </div>
           </details>
         </div>
@@ -321,11 +309,11 @@
       <div class="right">
         <div class="right-head">
           <h2>Downloads</h2>
-          <button id="btnClearDone" class="btn-icon">Clear</button>
+          <button id="btnClearDone" class="btn-sm" hidden>Clear finished</button>
         </div>
 
         <div id="jobsList" class="jobs-list">
-          <div class="empty-state">No downloads yet</div>
+          <div class="empty-state"><strong>No downloads yet</strong><span>Paste a link and press Download. Progress and finished files show up here.</span></div>
         </div>
 
         <div class="panel-section info-panel">
@@ -621,7 +609,7 @@
                   <option value="28">Compact</option>
                 </select>
               </div>
-              <div class="field">
+              <div class="field full">
                 <label for="editorDir">Output folder</label>
                 <div class="folder-row">
                   <input id="editorDir" type="text" placeholder="Downloads">
@@ -631,7 +619,7 @@
             </div>
             <button id="btnExport" class="btn-dl btn-export">Export timeline</button>
             <div class="progress-bar export-bar"><div id="exportBar" class="progress-fill" style="width:0%"></div></div>
-            <div id="exportStatus" class="export-status">Pronto per l'esportazione.</div>
+            <div id="exportStatus" class="export-status">Ready to export.</div>
             <button id="btnCancelExport" class="btn-sm btn-cancel" hidden>Cancel export</button>
             <div id="exportResult" class="export-result" hidden>
               <button id="btnOpenExport" class="btn-sm">Open file</button>
@@ -1095,6 +1083,14 @@
 
         <div class="panel-section info-block">
           <div class="panel-title">
+            <h3>Accounts</h3>
+          </div>
+          <p class="group-hint">Sign in to download videos a site shows only to logged-in people. The session stays on this computer and you can sign out at any time.</p>
+          <div class="account-list" data-accounts-list></div>
+        </div>
+
+        <div class="panel-section info-block">
+          <div class="panel-title">
             <h3>GPU and acceleration</h3>
             <button id="btnInfoScanGpu" class="btn-sm">Scan</button>
           </div>
@@ -1128,6 +1124,10 @@
             <button id="btnCheckUpdate" class="btn-sm">Check</button>
             <button id="btnInstallUpdate" class="btn-sm" hidden>Restart and update</button>
           </div>
+          <label class="inline-toggle engine-toggle">
+            <input type="checkbox" id="autoUpdateEngine" checked>
+            <span>Keep yt-dlp up to date automatically</span>
+          </label>
         </div>
         <div class="panel-section">
           <h3>Copyright</h3>
@@ -1180,7 +1180,7 @@
       <div class="error-head">
         <span class="error-icon" aria-hidden="true">?</span>
         <div class="error-head-text">
-          <span class="error-code">PLEASE CONFIRM</span>
+          <span class="error-code">Please confirm</span>
           <h3 id="confirmTitle">Cancel this download?</h3>
         </div>
         <button id="btnCloseConfirm" class="btn-close" aria-label="Close">×</button>
@@ -1200,7 +1200,7 @@
       <div class="error-head">
         <span class="error-icon" aria-hidden="true">♪</span>
         <div class="error-head-text">
-          <span class="error-code">MUSIC PLAYLIST</span>
+          <span class="error-code">Music playlist</span>
           <h3 id="musicTitle">Music playlist detected</h3>
         </div>
         <button id="btnCloseMusic" class="btn-close" aria-label="Close">×</button>

@@ -18,6 +18,7 @@ const binaries = require('./binaries');
 const downloader = require('./downloader');
 const browsers = require('./browsers');
 const settings = require('./settings');
+const accounts = require('./accounts');
 
 // Instant startup optimizations
 app.commandLine.appendSwitch('disable-renderer-backgrounding');
@@ -67,6 +68,33 @@ function broadcast(channel, payload) {
   }
 }
 
+const ENGINE_CHECK_AGE = 12 * 60 * 60 * 1000;
+
+/** Controllo silenzioso all'avvio: senza rete non succede nulla. */
+function keepEngineCurrent() {
+  if (!settings.get().autoUpdateEngine) return;
+  binaries
+    .autoUpdateYtDlp(ENGINE_CHECK_AGE)
+    .then((result) => {
+      if (result && result.updated) broadcast('engine:updated', result);
+    })
+    .catch(() => {});
+}
+
+/** Cartelle temporanee (frammenti, cookie) rimaste da una chiusura forzata. */
+function removeStaleTempDirs() {
+  let names = [];
+  try {
+    names = fs.readdirSync(os.tmpdir());
+  } catch {
+    return;
+  }
+  for (const name of names) {
+    if (!/^molidowloader-[0-9a-f]{8}-/.test(name)) continue;
+    fs.rm(path.join(os.tmpdir(), name), { recursive: true, force: true }, () => {});
+  }
+}
+
 function createWindow() {
   const iconPath = path.join(__dirname, '..', '..', 'build', 'icon.png');
   // La finestra non deve mai essere più grande dello schermo: su un monitor
@@ -103,7 +131,10 @@ function createWindow() {
     // solo i percorsi, cosi` la finestra compare subito.
     binaries
       .probeInBackground()
-      .then((tools) => broadcast('binaries:ready', tools))
+      .then((tools) => {
+        broadcast('binaries:ready', tools);
+        keepEngineCurrent();
+      })
       .catch(() => {});
   });
   mainWindow.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
@@ -266,7 +297,7 @@ function registerIpc() {
       title: 'Save the compressed video',
       defaultPath: path.join(
         settings.ensure('compressDir') || defaultDownloads(),
-        `${base}-compresso.${extension}`,
+        `${base}-compressed.${extension}`,
       ),
       filters: [
         container === 'mkv'
@@ -293,6 +324,12 @@ function registerIpc() {
   ipcMain.handle('download:list', () => downloader.list());
 
   ipcMain.handle('download:clear', () => downloader.clearFinished());
+
+  ipcMain.handle('accounts:list', () => accounts.status());
+  ipcMain.handle('accounts:signIn', (event, id) =>
+    accounts.signIn(String(id || ''), BrowserWindow.fromWebContents(event.sender)),
+  );
+  ipcMain.handle('accounts:signOut', (_event, id) => accounts.signOut(String(id || '')));
 
   ipcMain.handle('ytdlp:update', async (event) => {
     const sender = event.sender;
@@ -457,7 +494,7 @@ function registerIpc() {
         title: 'Save the compressed video',
         defaultPath: path.join(
           settings.get().compressDir || defaultDownloads(),
-          `${base}-compresso.${extension}`,
+          `${base}-compressed.${extension}`,
         ),
         filters: [
           container === 'mkv'
@@ -473,7 +510,7 @@ function registerIpc() {
 
     const parsed = path.parse(outputPath);
     outputPath = path.join(parsed.dir, `${parsed.name}.${extension}`);
-    if (path.resolve(outputPath) === path.resolve(sourcePath)) {
+    if (path.resolve(outputPath).toLowerCase() === path.resolve(sourcePath).toLowerCase()) {
       throw new Error('The output file must be different from the source video');
     }
 
@@ -611,6 +648,11 @@ app.whenReady().then(() => {
     documentsDir = '';
   }
   settings.setBase(defaultDownloads(), documentsDir);
+  // La seconda istanza si sta chiudendo: non deve toccare i file della prima.
+  if (gotLock) {
+    binaries.removeOldEngines();
+    removeStaleTempDirs();
+  }
   registerIpc();
   createWindow();
   // Cartelle e controllo aggiornamenti arrivano dopo il primo paint: l'avvio
@@ -638,6 +680,7 @@ app.on('window-all-closed', () => {
 });
 
 app.on('before-quit', () => {
+  downloader.shutdown();
   if (updaterStarted) {
     try {
       updater().stop();

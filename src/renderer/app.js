@@ -288,7 +288,7 @@ function showError(info, options = {}) {
   $('errorHint').textContent = info.hint || '';
   const raw = $('errorRaw');
   if (raw) raw.textContent = info.raw || '';
-  const canLogin = info.action === 'login' && Boolean(info.loginUrl);
+  const canLogin = info.action === 'login' && Boolean(info.account || info.loginUrl);
   const loginButton = $('btnErrorLogin');
   loginButton.hidden = !canLogin;
   if (canLogin) loginButton.textContent = `Sign in to ${info.serviceLabel || 'the site'}`;
@@ -400,7 +400,14 @@ function closeMusicWarning(value) {
 
 async function signInFromError() {
   const info = state.errorInfo;
-  if (!info || !info.loginUrl) return;
+  if (!info) return;
+  const jobId = state.errorJobId;
+  if (info.account) {
+    closeError();
+    await signInAndRetry(info.account, jobId);
+    return;
+  }
+  if (!info.loginUrl) return;
   try {
     await api.openExternal(info.loginUrl);
     toast('Sign in in your browser, then press Retry');
@@ -424,6 +431,92 @@ async function retryJob(id) {
 function retryFromError() {
   if (state.errorJobId) retryJob(state.errorJobId);
   else startDownload(state.mode === 'easy' ? 'ez' : 'advanced');
+}
+
+/* ============================== ACCOUNT ============================== */
+
+async function refreshAccounts() {
+  if (!api || typeof api.accountsList !== 'function') return;
+  try {
+    state.accounts = await api.accountsList();
+  } catch {
+    state.accounts = [];
+  }
+  renderAccounts();
+}
+
+function renderAccounts() {
+  const rows = (state.accounts || []).map((account) => {
+    const busy = state.accountBusy === account.id;
+    const status = busy ? 'Waiting for sign-in…' : account.signedIn ? 'Signed in' : 'Not signed in';
+    return `<div class="account-row">
+      <span class="account-name">${esc(account.label)}</span>
+      <span class="account-state${account.signedIn ? ' on' : ''}">${status}</span>
+      <button type="button" class="btn-sm" data-account="${esc(account.id)}" data-account-action="${account.signedIn ? 'out' : 'in'}" ${state.accountBusy ? 'disabled' : ''}>${account.signedIn ? 'Sign out' : 'Sign in'}</button>
+    </div>`;
+  }).join('');
+  document.querySelectorAll('[data-accounts-list]').forEach((box) => {
+    box.innerHTML = rows;
+  });
+}
+
+/** Apre la finestra di accesso del sito; vero se alla chiusura c'è una sessione. */
+async function accountSignIn(id) {
+  if (state.accountBusy) return false;
+  state.accountBusy = id;
+  renderAccounts();
+  try {
+    const result = await api.accountSignIn(id);
+    const signedIn = Boolean(result && result.signedIn);
+    toast(signedIn ? 'Signed in' : 'Sign-in window closed without signing in', signedIn ? 'ok' : 'err');
+    return signedIn;
+  } catch (error) {
+    toast(errorMessage(error), 'err');
+    return false;
+  } finally {
+    state.accountBusy = '';
+    await refreshAccounts();
+  }
+}
+
+async function signInAndRetry(account, jobId) {
+  const signedIn = await accountSignIn(account);
+  if (!signedIn) return;
+  if (jobId) await retryJob(jobId);
+}
+
+async function onAccountClick(event) {
+  const button = event.target.closest('[data-account-action]');
+  if (!button) return;
+  const id = button.dataset.account;
+  if (button.dataset.accountAction === 'in') {
+    await accountSignIn(id);
+    return;
+  }
+  try {
+    await api.accountSignOut(id);
+    toast('Signed out');
+  } catch (error) {
+    toast(errorMessage(error), 'err');
+  }
+  await refreshAccounts();
+}
+
+function onEngineUpdated(result) {
+  if (!result) return;
+  if (state.defaults && state.defaults.binaries) state.defaults.binaries.ytdlp = result;
+  if (state.info && state.info.binaries) state.info.binaries.ytdlp = result;
+  renderEngineInfo(state.defaults);
+  toast(`yt-dlp updated to ${result.version || 'the latest version'}`);
+}
+
+async function persistEngineAutoUpdate() {
+  try {
+    const saved = await api.settingsSet({ autoUpdateEngine: $('autoUpdateEngine').checked });
+    state.settings = { ...state.settings, ...(saved || {}) };
+  } catch (error) {
+    toast(errorMessage(error), 'err');
+  }
 }
 
 /* ============================ BOOTSTRAP ============================ */
@@ -473,6 +566,8 @@ async function init() {
     renderDirs();
     renderEngineInfo(defaults);
     renderEzPanel();
+    $('autoUpdateEngine').checked = state.settings.autoUpdateEngine !== false;
+    refreshAccounts();
   } catch (error) {
     $('statusDot').classList.add('error');
     toast(errorMessage(error), 'err');
@@ -485,6 +580,7 @@ async function init() {
   api.on('deps:progress', onDepsProgress);
   api.on('update:status', onUpdateStatus);
   api.on('binaries:ready', onBinariesReady);
+  api.on('engine:updated', onEngineUpdated);
   api.updateState().then(onUpdateStatus).catch(() => {});
 
   finishBoot();
@@ -497,7 +593,6 @@ async function init() {
     selectTool('trim');
   }, 0);
   setTimeout(() => {
-    createParticles();
     loadCompressCatalog();
     startTour(false);
   }, 900);
@@ -508,23 +603,6 @@ function onBinariesReady(tools) {
   state.defaults = { ...(state.defaults || {}), binaries: tools };
   renderEngineInfo(state.defaults);
   if (state.info) state.info.binaries = tools;
-}
-
-function createParticles() {
-  const container = $('particles-container');
-  if (!container) return;
-  for (let index = 0; index < 60; index += 1) {
-    const particle = document.createElement('div');
-    particle.className = 'particle';
-    const size = Math.random() * 2 + 1;
-    particle.style.width = `${size}px`;
-    particle.style.height = `${size}px`;
-    particle.style.left = `${Math.random() * 100}%`;
-    particle.style.animationDuration = `${Math.random() * 12 + 6}s`;
-    particle.style.animationDelay = `${Math.random() * 10}s`;
-    particle.style.opacity = String(Math.random() * 0.5 + 0.1);
-    container.appendChild(particle);
-  }
 }
 
 function bindEvents() {
@@ -646,6 +724,8 @@ function bindEvents() {
   }
 
   $('jobsList').addEventListener('click', onJobsClick);
+  document.querySelectorAll('[data-accounts-list]').forEach((box) => box.addEventListener('click', onAccountClick));
+  $('autoUpdateEngine').addEventListener('change', persistEngineAutoUpdate);
   $('btnCloseLog').addEventListener('click', closeLog);
   $('logModal').addEventListener('click', (event) => {
     if (event.target === $('logModal')) closeLog();
@@ -1346,71 +1426,127 @@ async function refreshJobs() {
 
 function jobStatusLabel(status) {
   return {
-    queued: 'queued',
-    running: 'download',
-    done: 'completed',
-    error: 'error',
-    cancelled: 'cancelled',
+    queued: 'Queued',
+    running: 'Downloading',
+    done: 'Completed',
+    error: 'Failed',
+    cancelled: 'Cancelled',
   }[status] || status;
 }
 
 function jobCardHtml(job, compact = false) {
   const status = job.status || 'queued';
   const active = status === 'queued' || status === 'running';
+  const failed = status === 'error' || status === 'cancelled';
   const percent = clamp(Number(job.progress) || 0, 0, 100);
   const title = job.title || shortenUrl(job.url);
-  const meta = [];
-  if (job.playlist && job.linkKind === 'playlist') meta.push(`Playlist detected${job.playlistTotal ? ` · ${job.playlistTotal} items` : ''}`);
-  if (job.size) meta.push(esc(job.size));
-  if (job.speed) meta.push(esc(job.speed));
-  if (job.eta) meta.push(`ETA ${esc(job.eta)}`);
-  meta.push(`${percent.toFixed(percent < 10 ? 1 : 0)}%`);
-  if (job.note) meta.push(esc(job.note));
+  const id = esc(job.id);
 
-  const files = (job.files || []).map((file) => `
-      <div class="job-file">
-        <span class="job-file-name" title="${esc(file.path)}">${esc(file.name)}</span>
-        <span class="job-file-size">${fmtBytes(file.size)}</span>
-        <button class="btn-sm" data-action="editor" data-path="${esc(file.path)}">Editor</button>
-        <button class="btn-sm" data-action="reveal" data-path="${esc(file.path)}" title="Show in folder">Folder</button>
-      </div>`).join('');
+  const meta = [];
+  if (job.playlist && job.linkKind === 'playlist' && job.playlistTotal) meta.push(`${job.playlistTotal} items`);
+  if (status === 'running') {
+    meta.push(`${percent.toFixed(0)}%`);
+    if (job.size) meta.push(esc(job.size));
+    if (job.speed) meta.push(esc(job.speed));
+    if (job.eta) meta.push(`ETA ${esc(job.eta)}`);
+  }
+  if (job.note && !failed) meta.push(esc(job.note));
+  if (status === 'queued' && !meta.length) meta.push('Waiting for a free slot');
+
+  const files = (job.files || []).map((file) => [
+    '<div class="job-file">',
+    `<span class="job-file-name" title="${esc(file.path)}">${esc(file.name)}</span>`,
+    `<span class="job-file-size">${fmtBytes(file.size)}</span>`,
+    `<button class="btn-sm" data-action="editor" data-path="${esc(file.path)}" title="Open in the editor">Edit</button>`,
+    `<button class="btn-sm" data-action="reveal" data-path="${esc(file.path)}" title="Show in folder">Show</button>`,
+    '</div>',
+  ].join('')).join('');
 
   const info = job.errorInfo;
-  const errorBox = info
-    ? `<div class="job-error">
-        <span class="job-error-code">${esc(info.code)}</span>
-        <strong>${esc(info.title)}</strong>
-        <p>${esc(info.hint || info.message)}</p>
-        <button class="btn-sm" data-action="explain" data-id="${esc(job.id)}">Details</button>
-      </div>`
-    : job.error
-      ? `<div class="job-error">${esc(job.error)}</div>`
-      : '';
+  const errorBox = status === 'cancelled'
+    ? ''
+    : info
+      ? `<div class="job-error"><strong>${esc(info.title)}</strong><p>${esc(info.hint || info.message)}</p></div>`
+      : job.error
+        ? `<div class="job-error"><p>${esc(job.error)}</p></div>`
+        : '';
 
-    return `<div class="job-card ${status}${compact ? ' job-card-child' : ''}">
-      <div class="job-header">
-        <span class="job-url" title="${esc(job.url)}">${esc(title)}</span>
-        ${job.playlist && job.linkKind === 'playlist' ? '<span class="job-group-tag">Playlist</span>' : ''}
-        <span class="job-status ${status}">${jobStatusLabel(status)}</span>
-      </div>
-      <div class="progress-bar"><div class="progress-fill" style="width:${percent}%"></div></div>
-      <div class="job-meta">${meta.join(' · ')}</div>
-      ${errorBox}
-      ${files ? `<div class="job-files">${files}</div>` : ''}
-      <div class="job-actions">
-        ${active ? `<button class="btn-sm btn-cancel" data-action="cancel" data-id="${esc(job.id)}">× Cancel</button>` : ''}
-        <button class="btn-sm" data-action="log" data-id="${esc(job.id)}">Log</button>
-        <button class="btn-sm" data-action="reveal-job" data-id="${esc(job.id)}">Folder</button>
-      </div>
-    </div>`;
+  const actions = [];
+  if (active) actions.push(`<button class="btn-sm btn-cancel" data-action="cancel" data-id="${id}">Cancel</button>`);
+  if (status === 'error' && info && info.action === 'login' && info.account) {
+    actions.push(`<button class="btn-sm btn-primary" data-action="signin" data-account="${esc(info.account)}" data-id="${id}">Sign in to ${esc(info.serviceLabel || 'the site')}</button>`);
+  }
+  if (failed) actions.push(`<button class="btn-sm" data-action="retry" data-id="${id}">Try again</button>`);
+  if (status === 'error') actions.push(`<button class="btn-sm" data-action="explain" data-id="${id}">Details</button>`);
+  if (status === 'done') actions.push(`<button class="btn-sm" data-action="reveal-job" data-id="${id}">Open folder</button>`);
+  // Per i falliti il log si apre dai dettagli dell'errore.
+  if (status !== 'error') actions.push(`<button class="btn-sm btn-quiet" data-action="log" data-id="${id}">Log</button>`);
+
+  return [
+    `<div class="job-card ${status}${compact ? ' job-card-child' : ''}" data-key="${id}">`,
+    '<div class="job-header">',
+    `<span class="job-url" title="${esc(job.url)}">${esc(title)}</span>`,
+    job.playlist && job.linkKind === 'playlist' ? '<span class="job-group-tag">Playlist</span>' : '',
+    `<span class="job-status ${status}">${jobStatusLabel(status)}</span>`,
+    '</div>',
+    status === 'running' ? `<div class="progress-bar"><div class="progress-fill" style="width:${percent}%"></div></div>` : '',
+    meta.length ? `<div class="job-meta">${meta.join(' · ')}</div>` : '',
+    job.warning ? `<div class="job-warning">${esc(job.warning)}</div>` : '',
+    errorBox,
+    files ? `<div class="job-files">${files}</div>` : '',
+    `<div class="job-actions">${actions.join('')}</div>`,
+    '</div>',
+  ].join('');
+}
+
+/**
+ * Aggiorna il DOM senza ricrearlo: durante un download i pulsanti restano gli
+ * stessi elementi, quindi il puntatore non sfarfalla e i clic non vanno persi.
+ */
+function morphChildren(target, source) {
+  const next = Array.from(source.childNodes);
+  next.forEach((node, index) => {
+    const current = target.childNodes[index];
+    if (!current) {
+      target.appendChild(node);
+      return;
+    }
+    const sameKind =
+      current.nodeName === node.nodeName &&
+      (node.nodeType !== 1 || current.getAttribute('data-key') === node.getAttribute('data-key'));
+    if (!sameKind) {
+      target.replaceChild(node, current);
+      return;
+    }
+    if (node.nodeType !== 1) {
+      if (current.nodeValue !== node.nodeValue) current.nodeValue = node.nodeValue;
+      return;
+    }
+    for (const { name } of Array.from(current.attributes)) {
+      if (!node.hasAttribute(name)) current.removeAttribute(name);
+    }
+    for (const { name, value } of Array.from(node.attributes)) {
+      if (current.getAttribute(name) !== value) current.setAttribute(name, value);
+    }
+    morphChildren(current, node);
+  });
+  while (target.childNodes.length > next.length) target.removeChild(target.lastChild);
+}
+
+function paintJobs(container, html) {
+  const template = document.createElement('template');
+  template.innerHTML = html;
+  morphChildren(container, template.content);
 }
 
 function renderJobs() {
   const container = $('jobsList');
   const jobs = Array.from(state.jobs.values()).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+  const finished = jobs.some((job) => !['queued', 'running'].includes(job.status));
+  $('btnClearDone').hidden = !finished;
 
   if (!jobs.length) {
-    container.innerHTML = '<div class="empty-state">No downloads yet</div>';
+    paintJobs(container, '<div class="empty-state"><strong>No downloads yet</strong><span>Paste a link and press Download. Progress and finished files show up here.</span></div>');
     return;
   }
 
@@ -1438,22 +1574,24 @@ function renderJobs() {
     const at = Math.max(...list.map((job) => job.createdAt || 0));
     blocks.push({
       at,
-      html: `<div class="job-group">
-        <button class="job-group-head" type="button" data-action="toggle-group" data-group="${esc(name)}" aria-expanded="${collapsed ? 'false' : 'true'}">
-          <span class="job-group-caret">${collapsed ? '▸' : '▾'}</span>
-          <span class="job-group-title" title="${esc(name)}">${esc(name)}</span>
-          <span class="job-group-tag">${list[0] && list[0].playlistKind === 'album' ? 'Album' : 'Playlist'}</span>
-          <span class="job-group-count">${done}/${list.length}</span>
-          <span class="job-status ${status}">${jobStatusLabel(status)}</span>
-        </button>
-        <div class="progress-bar"><div class="progress-fill" style="width:${percent}%"></div></div>
-        <div class="job-group-body" ${collapsed ? 'hidden' : ''}>${list.map((job) => jobCardHtml(job, true)).join('')}</div>
-      </div>`,
+      html: [
+        `<div class="job-group" data-key="group:${esc(name)}">`,
+        `<button class="job-group-head" type="button" data-action="toggle-group" data-group="${esc(name)}" aria-expanded="${collapsed ? 'false' : 'true'}">`,
+        `<span class="job-group-caret">${collapsed ? '▸' : '▾'}</span>`,
+        `<span class="job-group-title" title="${esc(name)}">${esc(name)}</span>`,
+        `<span class="job-group-tag">${list[0] && list[0].playlistKind === 'album' ? 'Album' : 'Playlist'}</span>`,
+        `<span class="job-group-count">${done}/${list.length}</span>`,
+        `<span class="job-status ${status}">${jobStatusLabel(status)}</span>`,
+        '</button>',
+        status === 'done' ? '' : `<div class="progress-bar"><div class="progress-fill" style="width:${percent}%"></div></div>`,
+        `<div class="job-group-body"${collapsed ? ' hidden' : ''}>${list.map((job) => jobCardHtml(job, true)).join('')}</div>`,
+        '</div>',
+      ].join(''),
     });
   }
 
   blocks.sort((a, b) => b.at - a.at);
-  container.innerHTML = blocks.map((block) => block.html).join('');
+  paintJobs(container, blocks.map((block) => block.html).join(''));
 }
 
 function onJobsClick(event) {
@@ -1468,6 +1606,10 @@ function onJobsClick(event) {
   } else if (action === 'explain') {
     const job = state.jobs.get(button.dataset.id);
     if (job) showError(job.errorInfo || explainError(job.error || 'Download failed', job.url), { jobId: job.id });
+  } else if (action === 'retry') {
+    retryJob(button.dataset.id);
+  } else if (action === 'signin') {
+    signInAndRetry(button.dataset.account, button.dataset.id);
   } else if (action === 'editor') {
     switchView('editor');
     addPathsToEditor([button.dataset.path]);
@@ -1520,6 +1662,7 @@ async function clearDone() {
 async function openLog(id) {
   state.logJobId = id;
   $('modalTitle').textContent = 'Download log';
+  $('logBox').textContent = '';
   $('logModal').classList.add('open');
   $('logModal').setAttribute('aria-hidden', 'false');
   await loadLog(id);
@@ -1537,8 +1680,10 @@ async function loadLog(id) {
     }
     $('modalTitle').textContent = `Log — ${job.title || shortenUrl(job.url)}`;
     const box = $('logBox');
+    // Si segue la coda del log solo se l'utente non è risalito a leggere.
+    const following = box.scrollHeight - box.scrollTop - box.clientHeight < 24;
     box.textContent = (job.log || []).join('\n') || '(no output yet)';
-    box.scrollTop = box.scrollHeight;
+    if (following) box.scrollTop = box.scrollHeight;
   } catch (error) {
     $('logBox').textContent = errorMessage(error);
   }
@@ -1557,13 +1702,15 @@ async function updateYtdlp() {
   state.updateBusy = true;
   const button = $('btnUpdateYtdlp');
   button.disabled = true;
-  $('updateStatus').textContent = 'Downloading the latest version...';
+  $('updateStatus').textContent = 'Checking for a new version…';
   try {
     const updated = await api.updateYtDlp();
     if (state.defaults) state.defaults.binaries.ytdlp = updated;
     renderEngineInfo(state.defaults);
-    $('updateStatus').textContent = `Updated to ${updated.version || 'latest version'}`;
-    toast('yt-dlp updated');
+    const version = updated.version || 'latest version';
+    const message = updated.updated === false ? `yt-dlp is already up to date (${version})` : `yt-dlp updated to ${version}`;
+    $('updateStatus').textContent = message;
+    toast(message);
   } catch (error) {
     $('updateStatus').textContent = errorMessage(error);
     toast(errorMessage(error), 'err');
@@ -1841,7 +1988,7 @@ function projectDuration() {
 
 function updateEditorMeta() {
   const total = projectDuration();
-  const label = state.editorBusy > 0 ? 'Analisi file...' : `${state.clips.length} clip · ${fmtTime(total)}`;
+  const label = state.editorBusy > 0 ? 'Reading files…' : `${state.clips.length} clip · ${fmtTime(total)}`;
   $('editorMeta').textContent = label;
   $('timelineMeta').textContent = `${state.clips.length} clip · ${fmtTime(total)}`;
 }
@@ -1911,7 +2058,7 @@ async function addPathsToEditor(paths) {
   if (added) recordSnapshot(before);
   renderEditor();
   if (added && selectedClip()) loadPreview();
-  if (added) toast(`${added} clips added to timeline`);
+  if (added) toast(`${added} ${added === 1 ? 'clip' : 'clips'} added to the timeline`);
 }
 
 const COLOR_DEFAULTS = {
@@ -1932,12 +2079,12 @@ const COLOR_PRESETS = {
 };
 
 const COLOR_LABELS = {
-  neutral: 'Neutro',
-  warm: 'Caldo',
-  cool: 'Freddo',
-  vivid: 'Vivace',
+  neutral: 'Neutral',
+  warm: 'Warm',
+  cool: 'Cool',
+  vivid: 'Vivid',
   cinema: 'Cinema',
-  mono: 'B/N',
+  mono: 'B&W',
 };
 
 const TOOL_NAMES = ['trim', 'color', 'transform', 'audio', 'resize', 'speed', 'snapshot', 'inspect'];
@@ -2011,7 +2158,7 @@ function clipEffectsTags(clip) {
   const color = clipColor(clip);
   const preset = colorPresetOf(color);
   if (preset && preset !== 'neutral') tags.push(COLOR_LABELS[preset]);
-  else if (!colorIsDefault(color)) tags.push('Colore');
+  else if (!colorIsDefault(color)) tags.push('Color');
   const speed = clamp(numberOr(clip.speed, 1) || 1, 0.5, 2);
   if (Math.abs(speed - 1) > 0.01) tags.push(`${speed}x`);
   return tags;
@@ -2200,7 +2347,7 @@ function refreshInspectorValues() {
   $('clipInValue').textContent = fmtTime(clip.in);
   $('clipOutValue').textContent = fmtTime(clip.out);
   $('clipDuration').textContent = fmtTime((clip.out - clip.in) / speed);
-  $('clipIndexLabel').textContent = `#${index + 1} di ${state.clips.length} · ${clip.name}`;
+  $('clipIndexLabel').textContent = `#${index + 1} of ${state.clips.length} · ${clip.name}`;
 
   setValueIfIdle('clipVolume', Math.round(clip.volume * 100));
   $('clipVolumeValue').textContent = `${Math.round(clip.volume * 100)}%`;
@@ -2244,9 +2391,9 @@ function refreshInspectorValues() {
   if (flipV) flipV.checked = Boolean(clip.flipV);
 
   const transform = [];
-  if (rotate) transform.push(`ruotata di ${rotate}°`);
-  if (clip.flipH) transform.push('specchiata in orizzontale');
-  if (clip.flipV) transform.push('specchiata in verticale');
+  if (rotate) transform.push(`rotated ${rotate}°`);
+  if (clip.flipH) transform.push('flipped horizontally');
+  if (clip.flipV) transform.push('flipped vertically');
   $('transformHint').textContent = transform.length ? `${transform.join(' · ')}.` : 'No rotation or flip.';
 
   if ($('snapshotStatus')) {
@@ -2779,9 +2926,15 @@ function removeSelectedClip() {
   loadPreview();
 }
 
-function clearProject() {
+async function clearProject() {
   if (!state.clips.length && !state.music) return;
-  if (!window.confirm('Clear the timeline? Imported clips will not be deleted from disk.')) return;
+  const confirmed = await openConfirm({
+    title: 'Clear the timeline?',
+    message: 'Imported clips are not deleted from disk. You can undo this.',
+    confirmLabel: 'Clear timeline',
+    keepLabel: 'Keep',
+  });
+  if (!confirmed) return;
   pushHistory();
   stopPreview();
   state.clips = [];
@@ -2969,7 +3122,7 @@ async function startExport() {
     }
   } catch (error) {
     const message = errorMessage(error);
-    if (/annullata/i.test(message)) {
+    if (/cancel/i.test(message)) {
       $('exportStatus').textContent = 'Export cancelled.';
       $('exportBar').style.width = '0%';
     } else {
@@ -3437,7 +3590,7 @@ function updateCompressEncoderUi({ resetQuality = true } = {}) {
   const currentPreset = presetSelect.value;
   presetSelect.innerHTML = encoder.presets.length
     ? encoder.presets.map((preset) => `<option value="${esc(preset.value)}">${esc(preset.label)}</option>`).join('')
-    : '<option value="">Unico</option>';
+    : '<option value="">Default</option>';
   if (encoder.presets.some((preset) => preset.value === currentPreset)) presetSelect.value = currentPreset;
   else if (encoder.defaultPreset) presetSelect.value = encoder.defaultPreset;
   presetSelect.disabled = !encoder.presets.length;
@@ -3622,7 +3775,7 @@ function renderCompressSubtitleTracks() {
       const compatible = targetContainer === 'mkv' || COMPRESS_TEXT_SUBS.has(track.codec);
       if (!compatible) state.compressSubtitleSelected.delete(track.index);
       const selected = state.compressSubtitleSelected.has(track.index);
-      const meta = [track.codec.toUpperCase(), track.language || '', track.forced ? 'forzati' : '']
+      const meta = [track.codec.toUpperCase(), track.language || '', track.forced ? 'forced' : '']
         .filter(Boolean)
         .join(' · ');
       return `<label class="track-row ${selected ? 'selected' : ''} ${compatible ? '' : 'disabled'}" data-sub-row="${track.index}">
@@ -3755,7 +3908,7 @@ function renderCompressGpuPanel() {
     status.textContent = 'No GPU detected: the software encoder will be used.';
   } else if (available) {
     status.className = 'gpu-scan-status ok';
-    status.textContent = `${working.size} encoder hardware pronti: ${(system.working || []).join(', ')}`;
+    status.textContent = `${working.size} hardware encoders ready: ${(system.working || []).join(', ')}`;
   } else {
     status.className = 'gpu-scan-status warn';
     status.textContent = 'GPU found, but no hardware encoder can initialize. Update the drivers or use software.';
@@ -3766,10 +3919,10 @@ function renderCompressGpuPanel() {
   const encoder = currentCompressEncoder();
   if (encoder && encoder.hardware) {
     const gpu = gpus.find((item) => item.vendor === encoder.vendor);
-    hint.textContent = `Render forzato: ${encoder.short} su ${gpu ? gpu.name : 'GPU'}.`;
+    hint.textContent = `Forced rendering: ${encoder.short} on ${gpu ? gpu.name : 'GPU'}.`;
   } else if (force.checked && system.recommended) {
     const recommended = compressCatalogEncoder(system.recommended);
-    hint.textContent = `Consigliato: ${recommended ? recommended.label : system.recommended}.`;
+    hint.textContent = `Recommended: ${recommended ? recommended.label : system.recommended}.`;
   } else {
     hint.textContent = 'Software rendering: choose a GPU encoder or enable "Force GPU".';
   }
@@ -3805,7 +3958,7 @@ function updateCompressSummary() {
   if (encoder.hardware) {
     rows.push(
       row(
-        'Decodifica',
+        'Decoding',
         $('compressHwAccel') && $('compressHwAccel').checked
           ? encoder.family === 'nvenc'
             ? 'GPU (NVDEC/CUDA)'
@@ -3816,7 +3969,7 @@ function updateCompressSummary() {
   }
   rows.push(row('Container', container.toUpperCase()));
   if (mode === 'quality') rows.push(row('Quality', `${encoder.quality.label} ${quality}`));
-  else if (mode === 'twopass') rows.push(row('Bitrate', `${bitrate} kbps · 2 passate`));
+  else if (mode === 'twopass') rows.push(row('Bitrate', `${bitrate} kbps · 2 passes`));
   else if (mode === 'target') {
     rows.push(row('Size', `${Math.round(Number($('compressTarget').value) || 0)} MB target`));
   } else rows.push(row('Bitrate', `${bitrate} kbps · ${mode.toUpperCase()}`));
@@ -3860,7 +4013,7 @@ function updateCompressSummary() {
   if ($('compressLoudnorm') && $('compressLoudnorm').checked) rows.push(row('Volume', 'loudnorm −16 LUFS'));
   if (planEstimate && planEstimate.burned) rows.push(row('Subtitles', 'burned into the video'));
   if (planEstimate) rows.push(row('Estimate', `~${fmtBytes(planEstimate.bytes)}`));
-  if (state.compressBusy) rows.push(row('Stato', `${Math.round(state.compressPercent)}%`));
+  if (state.compressBusy) rows.push(row('Progress', `${Math.round(state.compressPercent)}%`));
   box.innerHTML = rows.join('');
   updateCompressEstimate();
 }
@@ -4151,7 +4304,7 @@ function updateCompressEstimate() {
     quality: `${estimate.encoder.quality.label} ${$('compressQuality').value}`,
     bitrate: 'VBR',
     cbr: 'CBR',
-    twopass: '2 passate',
+    twopass: '2 passes',
     target: `${estimate.targetMB} MB target`,
   };
   const rows = [
@@ -4159,8 +4312,8 @@ function updateCompressEstimate() {
     ['Audio', estimate.audioKbps ? `${Math.round(estimate.audioKbps)} kbps` : 'none'],
     ['Duration', fmtTime(estimate.duration)],
     ['Resolution', `${estimate.geometry.width}×${estimate.geometry.height}`],
-    ['FPS', estimate.geometry.fps ? estimate.geometry.fps.toFixed(2).replace(/\.00$/, '') : 'originale'],
-    ['Controllo', modeLabels[estimate.mode] || estimate.mode],
+    ['FPS', estimate.geometry.fps ? estimate.geometry.fps.toFixed(2).replace(/\.00$/, '') : 'original'],
+    ['Mode', modeLabels[estimate.mode] || estimate.mode],
   ];
   details.innerHTML = rows
     .map(
@@ -4189,7 +4342,7 @@ function updateCompressEstimate() {
   const rangeNote = $('compressRangeNote');
   if (rangeNote) {
     rangeNote.textContent = estimate.range.trimmed
-      ? `Compresso da ${fmtTime(estimate.range.start)} a ${fmtTime(estimate.range.end)} · ${fmtTime(estimate.range.duration)} su ${fmtTime(estimate.range.total)}.`
+      ? `Only ${fmtTime(estimate.range.start)} to ${fmtTime(estimate.range.end)} is compressed: ${fmtTime(estimate.range.duration)} of ${fmtTime(estimate.range.total)}.`
       : `No trim: the whole video is compressed (${fmtTime(estimate.range.total)}).`;
   }
 }
@@ -4211,7 +4364,7 @@ function prefillCompressOutput() {
   if (!input || !dir || !state.compressSource || input.value.trim()) return;
   const base = state.compressSource.name.replace(/\.[^.]+$/, '');
   const container = compressContainer();
-  input.value = `${dir}/${base}-compresso.${container}`;
+  input.value = `${dir}/${base}-compressed.${container}`;
 }
 
 async function loadCompressSource(filePath) {
@@ -4547,7 +4700,7 @@ async function startCompress() {
     }
   } catch (error) {
     const message = errorMessage(error);
-    if (/annullata/i.test(message)) {
+    if (/cancel/i.test(message)) {
       $('compressBar').style.width = '0%';
       $('compressStatus').textContent = 'Compression cancelled.';
     } else {
@@ -4570,11 +4723,11 @@ function showCompressResult(result) {
   $('compressStatus').textContent = `Completed: ${result.name} (${fmtBytes(result.size)}${saved})`;
   const details = [
     `${result.hardware ? 'GPU' : 'CPU'} · ${encoderLabel}`,
-    `decodifica ${result.hwaccel ? (result.hwaccelMode === 'cuda' ? 'GPU (CUDA)' : 'GPU') : 'software'}`,
+    `decoding ${result.hwaccel ? (result.hwaccelMode === 'cuda' ? 'GPU (CUDA)' : 'GPU') : 'software'}`,
     `duration ${fmtTime(result.duration)}`,
     `${result.audioTracks} audio${result.mergedAudio ? ' (mixed)' : ''} · ${result.subtitleTracks} subtitles`,
   ];
-  if (result.sourceSize) details.push(`originale ${fmtBytes(result.sourceSize)}`);
+  if (result.sourceSize) details.push(`original ${fmtBytes(result.sourceSize)}`);
   if (result.warnings && result.warnings.length) details.push(...result.warnings);
   const text = $('compressResultText');
   text.textContent = details.join('\n');
@@ -4656,7 +4809,7 @@ async function detectCompressCrop() {
     if (!values.some(Boolean)) {
       toast('No black bars detected');
     } else {
-      toast(`Bande nere: ${values[2]}/${values[3]} laterali, ${values[0]}/${values[1]} verticali`);
+      toast(`Black bars: ${values[2]}/${values[3]} at the sides, ${values[0]}/${values[1]} top and bottom`);
     }
   } catch (error) {
     toast(errorMessage(error), 'err');
@@ -4790,7 +4943,7 @@ function renderInfoDeps() {
         ? '<span class="dep-badge busy">download</span>'
         : entry.path
           ? '<span class="dep-badge ok">ok</span>'
-          : '<span class="dep-badge missing">mancante</span>';
+          : '<span class="dep-badge missing">missing</span>';
       const version = entry.path
         ? shortVersion(entry.version) || 'unknown version'
         : 'not installed';
@@ -4813,7 +4966,7 @@ function renderInfoDeps() {
   const bar = $('depsBar');
   if (status) {
     if (downloading) {
-      status.textContent = `${state.depsMessage || `Scarico ${DEP_INFO[downloading].label}...`} ${state.depsPercent ? `· ${state.depsPercent}%` : ''}`;
+      status.textContent = `${state.depsMessage || `Downloading ${DEP_INFO[downloading].label}…`} ${state.depsPercent ? `· ${state.depsPercent}%` : ''}`;
     } else {
       status.textContent = state.depsMessage || 'yt-dlp, FFmpeg, and ffprobe are checked at startup.';
     }
@@ -4854,7 +5007,7 @@ function renderInfoGpu() {
   const working = system.working || [];
   status.className = `gpu-scan-status ${gpus.length ? 'ok' : 'warn'}`;
   status.textContent = gpus.length
-    ? `${gpus.length} GPU rilevata${gpus.length > 1 ? 'e' : ''} · ${
+    ? `${gpus.length} GPU${gpus.length > 1 ? 's' : ''} detected · ${
         working.length ? `${working.length} hardware encoders verified` : 'no hardware encoder verified'
       }`
     : 'No GPU detected.';
@@ -4919,8 +5072,8 @@ function renderInfoRecommended() {
     [qualityLabel, String(config.quality)],
     ['Preset', config.preset || 'auto'],
     ['Container', 'MP4 (H.264/HEVC)'],
-    ['Resolution', '1080p · niente upscale'],
-    ['Decodifica', config.hardware ? 'GPU with automatic fallback' : 'Software'],
+    ['Resolution', '1080p · no upscaling'],
+    ['Decoding', config.hardware ? 'GPU with automatic fallback' : 'Software'],
     ['Audio', 'AAC 128 kbps'],
   ];
   box.innerHTML = rows
@@ -4980,7 +5133,7 @@ function onDepsProgress(progress) {
   state.depsPercent = progress.percent == null ? state.depsPercent : Math.round(clamp(progress.percent, 0, 1) * 100);
   const received = fmtBytes(progress.received);
   const total = fmtBytes(progress.total);
-  state.depsMessage = `Scarico ${DEP_INFO[tool] ? DEP_INFO[tool].label : tool}`;
+  state.depsMessage = `Downloading ${DEP_INFO[tool] ? DEP_INFO[tool].label : tool}`;
   if (received) state.depsMessage += ` · ${received}${total ? `/${total}` : ''}`;
   renderInfoDeps();
 }
@@ -4990,7 +5143,7 @@ async function downloadDependency(tool) {
   if (!DEP_INFO[key] || state.depsDownloading) return;
   state.depsDownloading = key;
   state.depsPercent = 0;
-  state.depsMessage = `Scarico ${DEP_INFO[key].label} da GitHub`;
+  state.depsMessage = `Downloading ${DEP_INFO[key].label} from GitHub`;
   renderInfoDeps();
   try {
     const result = await api.downloadDep(key);
@@ -5173,7 +5326,7 @@ const TOUR_STEPS = [
   {
     targetId: 'statusDot',
     title: '100% Local engines',
-    desc: 'yt-dlp and FFmpeg run completely offline on your computer. Downloaded files are saved straight to your folders.',
+    desc: 'yt-dlp and FFmpeg run on your computer. Downloaded files are saved straight to your folders.',
   },
 ];
 
@@ -5206,10 +5359,13 @@ function showTourStep(index) {
   let target = null;
   if (step.targetId) {
     target = $(step.targetId);
-    if (!target && step.targetId === 'ezUrl') target = $('urlInput');
+    // In Advanced il campo di Easy mode esiste ma non si vede.
+    if (step.targetId === 'ezUrl' && (!target || !target.offsetParent)) target = $('urlInput');
   } else if (step.targetSelector) {
     target = document.querySelector(step.targetSelector);
   }
+  // In Easy mode le tab sono nascoste: si indica il pulsante che le mostra.
+  if (target && !target.getClientRects().length) target = $('modeToggle');
 
   overlay.setAttribute('aria-hidden', 'false');
   overlay.classList.add('visible');
@@ -5223,9 +5379,12 @@ function showTourStep(index) {
   if (prevBtn) prevBtn.style.display = index === 0 ? 'none' : 'inline-flex';
   if (nextBtn) nextBtn.textContent = index === TOUR_STEPS.length - 1 ? 'Start using app' : 'Next';
 
+  if (target) target.scrollIntoView({ block: 'nearest' });
+  overlay.classList.add('no-target');
   if (target && spotlight) {
     const rect = target.getBoundingClientRect();
     if (rect.width > 0 && rect.height > 0) {
+      overlay.classList.remove('no-target');
       spotlight.style.display = 'block';
       spotlight.style.top = `${Math.max(0, rect.top - 6)}px`;
       spotlight.style.left = `${Math.max(0, rect.left - 6)}px`;

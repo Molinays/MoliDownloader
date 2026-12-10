@@ -7,6 +7,7 @@ const https = require('https');
 const zlib = require('zlib');
 const { spawnSync, execFile } = require('child_process');
 const { app } = require('electron');
+const engine = require('./engine-update');
 
 const isWin = process.platform === 'win32';
 const exeName = (name) => (isWin ? `${name}.exe` : name);
@@ -171,9 +172,42 @@ function probeVersionAsync(command, args) {
   });
 }
 
+/** Versioni scaricate dall'app: un file per versione, mai sovrascritto. */
+const ENGINE_FILE = /^ytd-(\d{4}\.\d{2}\.\d{2}(?:\.\d+)?)(?:\.exe)?$/;
+
+function userBinDir() {
+  return path.join(app.getPath('userData'), 'bin');
+}
+
+/** Motori scaricati, dal piu` recente. */
+function downloadedEngines() {
+  let names = [];
+  try {
+    names = fs.readdirSync(userBinDir());
+  } catch {
+    return [];
+  }
+  return names
+    .filter((name) => ENGINE_FILE.test(name))
+    .sort((a, b) => compareVersions(b.match(ENGINE_FILE)[1], a.match(ENGINE_FILE)[1]))
+    .map((name) => path.join(userBinDir(), name));
+}
+
+/** Da chiamare all'avvio, quando nessun download e` in corso. */
+function removeOldEngines() {
+  for (const file of downloadedEngines().slice(1)) {
+    try {
+      fs.unlinkSync(file);
+    } catch {
+      /* in uso: si riprova al prossimo avvio */
+    }
+  }
+}
+
 function ytdlpCandidates() {
   const list = [
     process.env.YTDLP_PATH,
+    ...downloadedEngines().slice(0, 1),
     path.join(app.getPath('userData'), 'bin', exeName('ytd')),
     path.join(app.getPath('userData'), 'bin', exeName('yt-dlp')),
     app.isPackaged ? path.join(process.resourcesPath, exeName('ytd')) : null,
@@ -398,51 +432,6 @@ async function ensureToolLinks() {
   return { binDir, ffmpeg, ffprobe };
 }
 
-function downloadFile(url, destination, onProgress) {
-  return new Promise((resolve, reject) => {
-    const visit = (currentUrl, redirects = 0) => {
-      if (redirects > 8) {
-        reject(new Error('Too many redirects during download'));
-        return;
-      }
-      const request = https.get(
-        currentUrl,
-        { headers: { 'User-Agent': 'MoliDowloader/2.1', Accept: '*/*' } },
-        (response) => {
-          const status = response.statusCode || 0;
-          if ([301, 302, 303, 307, 308].includes(status) && response.headers.location) {
-            response.resume();
-            visit(new URL(response.headers.location, currentUrl).href, redirects + 1);
-            return;
-          }
-          if (status !== 200) {
-            response.resume();
-            reject(new Error(`Download failed (HTTP ${status})`));
-            return;
-          }
-
-          const total = Number(response.headers['content-length']) || 0;
-          let received = 0;
-          const out = fs.createWriteStream(destination);
-
-          response.on('data', (chunk) => {
-            received += chunk.length;
-            if (onProgress) onProgress({ received, total, percent: total ? received / total : null });
-          });
-          response.on('error', reject);
-          out.on('error', reject);
-          out.on('finish', () => out.close(() => resolve(destination)));
-          response.pipe(out);
-        },
-      );
-      request.on('error', reject);
-      request.setTimeout(30000, () => request.destroy(new Error('Timeout during download')));
-    };
-
-    visit(url);
-  });
-}
-
 function ytDlpAsset() {
   if (isWin) return 'yt-dlp.exe';
   if (process.platform === 'darwin') return 'yt-dlp_macos';
@@ -450,43 +439,77 @@ function ytDlpAsset() {
   return 'yt-dlp_linux';
 }
 
-async function updateYtDlp(onProgress) {
-  const binDir = path.join(app.getPath('userData'), 'bin');
+let updating = null;
+
+/**
+ * Porta yt-dlp all'ultima release ufficiale, verificata col checksum.
+ * Una sola richiesta alla volta: chi arriva dopo aspetta la stessa.
+ */
+function updateYtDlp(onProgress) {
+  if (!updating) {
+    updating = runUpdate(onProgress).finally(() => {
+      updating = null;
+    });
+  }
+  return updating;
+}
+
+async function runUpdate(onProgress) {
+  const latest = await engine.latestVersion();
+  const current = getBinaries(true).ytdlp;
+  if (current.version && compareVersions(current.version, latest) >= 0) {
+    rememberCheck();
+    return { ...current, latest, updated: false };
+  }
+
+  const binDir = userBinDir();
   fs.mkdirSync(binDir, { recursive: true });
+  const suffix = isWin ? '.exe' : '';
+  const temporary = path.join(binDir, `ytd-download${suffix}`);
+  const destination = path.join(binDir, `ytd-${latest}${suffix}`);
 
-  // Il binario viene salvato con lo stesso nome rinominato usato dal progetto (ytd).
-  const destination = path.join(binDir, exeName('ytd'));
-  const temporary = `${destination}.download`;
-  const asset = ytDlpAsset();
-  const url = `https://github.com/yt-dlp/yt-dlp/releases/latest/download/${asset}`;
-
-  if (isFile(temporary)) {
-    try {
-      fs.unlinkSync(temporary);
-    } catch {
-      /* ignore */
-    }
-  }
-
-  await downloadFile(url, temporary, onProgress);
+  await engine.downloadVerified({
+    version: latest,
+    asset: ytDlpAsset(),
+    destination: temporary,
+    onProgress,
+  });
   if (!isWin) fs.chmodSync(temporary, 0o755);
-
-  try {
-    if (isFile(destination)) fs.unlinkSync(destination);
-    fs.renameSync(temporary, destination);
-  } catch {
-    fs.copyFileSync(temporary, destination);
-    try {
-      fs.unlinkSync(temporary);
-    } catch {
-      /* ignore */
-    }
+  if (!(await probeVersionAsync(temporary, ['--version']))) {
+    fs.rmSync(temporary, { force: true });
+    throw new Error('The downloaded yt-dlp does not start on this system');
   }
+  fs.renameSync(temporary, destination);
 
   cache = null;
   const updated = getBinaries(true).ytdlp;
   if (!updated.path) throw new Error('Update finished but yt-dlp is not executable');
-  return updated;
+  rememberCheck();
+  return { ...updated, latest, updated: true };
+}
+
+function checkFile() {
+  return path.join(app.getPath('userData'), 'engine-check.json');
+}
+
+function rememberCheck() {
+  try {
+    fs.writeFileSync(checkFile(), `${JSON.stringify({ checkedAt: Date.now() })}\n`, 'utf8');
+  } catch {
+    /* al prossimo avvio si ricontrolla */
+  }
+}
+
+/** Aggiorna solo se l'ultimo controllo riuscito e` piu` vecchio di maxAgeMs. */
+async function autoUpdateYtDlp(maxAgeMs, onProgress) {
+  let checkedAt = 0;
+  try {
+    checkedAt = Number(JSON.parse(fs.readFileSync(checkFile(), 'utf8')).checkedAt) || 0;
+  } catch {
+    checkedAt = 0;
+  }
+  if (Date.now() - checkedAt < maxAgeMs) return null;
+  return updateYtDlp(onProgress);
 }
 
 function binDirForYtDlp() {
@@ -661,6 +684,9 @@ module.exports = {
   probeInBackground,
   ensureToolLinks,
   updateYtDlp,
+  autoUpdateYtDlp,
+  removeOldEngines,
+  compareVersions,
   downloadTool,
   binDirForYtDlp,
   exeName,

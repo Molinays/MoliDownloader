@@ -6,7 +6,7 @@ const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
 const { pathToFileURL } = require('url');
-const { spawn, execFile } = require('child_process');
+const { spawn, spawnSync, execFile } = require('child_process');
 const { EventEmitter } = require('events');
 const binaries = require('./binaries');
 const browsers = require('./browsers');
@@ -14,9 +14,14 @@ const resolver = require('./resolver');
 const spotify = require('./spotify');
 const tiktok = require('./tiktok');
 const twitch = require('./twitch');
+const accounts = require('./accounts');
+const sites = require('../shared/sites');
 const links = require('../shared/links');
 const errors = require('../shared/errors');
 const prefs = require('./settings');
+
+const DEFAULT_TEMPLATE = '%(title)s.%(ext)s';
+const DESCRIPTION_SITES = ['tiktok', 'instagram', 'x', 'facebook'];
 
 const jobs = new Map();
 const queue = [];
@@ -118,6 +123,7 @@ function publicJob(job) {
     files: job.files,
     error: job.error,
     errorInfo: job.errorInfo || null,
+    warning: job.warning || '',
     note: job.note || '',
     playlist: job.playlist || '',
     playlistTotal: job.playlistTotal || 0,
@@ -236,6 +242,16 @@ function parseClock(clock) {
   return clock.trim();
 }
 
+const PHASES = [
+  ['[Merger]', 'Merging video and audio…'],
+  ['[ExtractAudio]', 'Converting audio…'],
+  ['[EmbedThumbnail]', 'Adding cover art…'],
+  ['[Metadata]', 'Writing file info…'],
+  ['[SponsorBlock]', 'Checking sponsor segments…'],
+  ['[ModifyChapters]', 'Removing sponsor segments…'],
+  ['[EmbedSubtitle]', 'Embedding subtitles…'],
+];
+
 function handleLine(job, rawLine) {
   const line = rawLine.replace(/\x1b\[[0-9;]*m/g, '').trimEnd();
   if (!line) return;
@@ -255,8 +271,9 @@ function handleLine(job, rawLine) {
   }
 
   if (line.startsWith('PLAYLIST|')) {
-    const [, nameRaw, totalRaw] = line.split('|');
-    const name = String(nameRaw || '').trim();
+    // Il nome sta in fondo: puo` contenere a sua volta il carattere "|".
+    const [, totalRaw, ...nameRaw] = line.split('|');
+    const name = nameRaw.join('|').trim();
     const total = parseInt(totalRaw, 10);
     // Solo una playlist vera: le ricerche (ytsearch1) dichiarano un titolo di
     // playlist con una sola voce e non devono diventare un gruppo in coda.
@@ -271,7 +288,8 @@ function handleLine(job, rawLine) {
   }
 
   if (line.startsWith('ITEM|')) {
-    const [, indexRaw, totalRaw, titleRaw] = line.split('|');
+    const [, indexRaw, totalRaw, ...titleParts] = line.split('|');
+    const titleRaw = titleParts.join('|');
     const index = parseInt(indexRaw, 10);
     const total = parseInt(totalRaw, 10);
     if (Number.isFinite(index) && Number.isFinite(total) && total > 1) {
@@ -288,9 +306,21 @@ function handleLine(job, rawLine) {
     return;
   }
 
+  // Video e audio arrivano come due file: la barra li conta insieme, invece
+  // di arrivare al 100% e ripartire da zero.
+  if (line.startsWith('FORMATS|')) {
+    job.parts = line.slice(8).trim().split('+');
+    return;
+  }
+
   if (line.startsWith('DLPROGRESS|')) {
-    const [, percentRaw, speedRaw, etaRaw, sizeRaw] = line.split('|');
-    const percent = parseFloat(String(percentRaw).replace('%', '').trim());
+    const [, percentRaw, speedRaw, etaRaw, sizeRaw, formatId] = line.split('|');
+    let percent = parseFloat(String(percentRaw).replace('%', '').trim());
+    const parts = job.parts || [];
+    if (parts.length > 1) {
+      const part = parts.indexOf(String(formatId || '').trim());
+      percent = part < 0 ? NaN : (part * 100 + percent) / parts.length;
+    }
     if (Number.isFinite(percent)) {
       job.progress = Math.max(0, Math.min(100, Math.round(percent * 10) / 10));
     }
@@ -302,6 +332,15 @@ function handleLine(job, rawLine) {
     if (size && size !== 'NA' && size !== 'N/A') job.size = size;
     emit(job);
     return;
+  }
+
+  // Dopo il download restano i passaggi di FFmpeg: la scheda dice quale.
+  const phase = PHASES.find(([prefix]) => line.startsWith(prefix));
+  if (phase) {
+    if (!job.playlist) job.note = phase[1];
+    job.speed = '';
+    job.eta = '';
+    emit(job, true);
   }
 
   // Fallback per versioni di yt-dlp senza progress-template.
@@ -325,12 +364,21 @@ function handleLine(job, rawLine) {
 }
 
 function buildArgs(url, settings, ytdlpPath, ffmpegDir, jsRuntime, extra = {}) {
-  const outputDir = (settings.output_dir || '').trim() || path.join(require('os').homedir(), 'Downloads');
-  const fallbackTemplate = (settings.output_template || '%(title)s.%(ext)s').trim() || '%(title)s.%(ext)s';
+  const outputDir = (settings.output_dir || '').trim() || path.join(os.homedir(), 'Downloads');
+  const chosenTemplate = (settings.output_template || '').trim() || DEFAULT_TEMPLATE;
+  // Su questi siti il "titolo" e` la descrizione: due video diversi possono
+  // avere la stessa ("#fyp"), e il secondo risulterebbe gia` scaricato.
+  const fallbackTemplate =
+    chosenTemplate === DEFAULT_TEMPLATE && DESCRIPTION_SITES.includes((sites.siteFor(url) || {}).id)
+      ? '%(title).60s [%(id)s].%(ext)s'
+      : chosenTemplate;
   const title = usableTitle(extra.title);
   // Il titolo della pagina è il nome del file: il flusso HLS da solo
   // porterebbe il nome dell'id del CDN (es. 74657.mp4).
-  const baseTemplate = title ? `${title.replace(/%/g, '%%')}.%(ext)s` : fallbackTemplate;
+  const suffix = title && extra.titleId ? ` [${safeFileName(extra.titleId)}]` : '';
+  const baseTemplate = title
+    ? `${(suffix ? title.slice(0, 60).trim() : title).replace(/%/g, '%%')}${suffix}.%(ext)s`
+    : fallbackTemplate;
   // Le playlist finiscono in una cartella col loro nome. Per i link YouTube
   // (e simili) il nome lo decide yt-dlp con %(playlist_title)s; per Spotify,
   // che espande i brani in job separati, il nome arriva già dall'album.
@@ -356,10 +404,15 @@ function buildArgs(url, settings, ytdlpPath, ffmpegDir, jsRuntime, extra = {}) {
     '--newline',
     '--progress',
     '--progress-template',
-    'download:DLPROGRESS|%(progress._percent_str)s|%(progress._speed_str)s|%(progress._eta_str)s|%(progress._total_bytes_estimate_str)s',
+    'download:DLPROGRESS|%(progress._percent_str)s|%(progress._speed_str)s|%(progress._eta_str)s|%(progress._total_bytes_str,progress._total_bytes_estimate_str)s|%(info.format_id)s',
+    // Titoli con accenti ed emoji: senza, su Windows escono in cp1252.
+    '--encoding',
+    'utf-8',
     '--no-simulate',
     '--print',
-    'before_dl:PLAYLIST|%(playlist_title)s|%(n_entries)s',
+    'before_dl:PLAYLIST|%(n_entries)s|%(playlist_title)s',
+    '--print',
+    'before_dl:FORMATS|%(format_id)s',
     '--print',
     'before_dl:ITEM|%(playlist_index)s|%(n_entries)s|%(title)s',
     '--print',
@@ -399,70 +452,64 @@ function buildArgs(url, settings, ytdlpPath, ffmpegDir, jsRuntime, extra = {}) {
   }
 
   const headers = extra.headers || {};
-  // Lo UA della strategia (cookie del browser) vince su quello generico.
-  const userAgent = extra.userAgent || headers['user-agent'] || resolver.UA;
-  args.push('--user-agent', userAgent);
+  // Senza una sessione o un player risolto dall'app, lo user agent lo sceglie
+  // yt-dlp: forzarne uno rompe l'imitazione del browser di certi estrattori.
+  const userAgent = extra.userAgent || headers['user-agent'] || (extra.headers ? resolver.UA : '');
+  if (userAgent) args.push('--user-agent', userAgent);
   if (headers.referer) args.push('--add-header', `Referer:${headers.referer}`);
   if (headers.origin) args.push('--add-header', `Origin:${headers.origin}`);
+  if (extra.impersonate) args.push('--impersonate', 'chrome', '--extractor-args', 'generic:impersonate');
 
   // yt-dlp richiede un runtime JavaScript per le sfide di YouTube.
   // Usiamo Electron stesso in modalità Node, senza dipendenze esterne.
   args.push('--js-runtimes', `node:${jsRuntime || process.execPath}`);
 
+  const audioFormat = String(settings.audio_format || 'mp3');
   if (fmt === 'audio') {
-    args.push('-x');
-    const audioFormat = String(settings.audio_format || 'mp3');
-    if (audioFormat && audioFormat !== 'best') {
-      args.push('--audio-format', audioFormat);
-    } else {
-      args.push('--audio-format', 'best');
-    }
+    args.push('-x', '--audio-format', audioFormat);
+    if (audioFormat === 'm4a') args.push('-S', 'lang,quality,acodec:aac');
     const bitrate = String(settings.audio_quality || '192').replace(/[^0-9]/g, '');
     if (bitrate && audioFormat !== 'wav' && audioFormat !== 'flac') {
       args.push('--audio-quality', `${bitrate}K`);
     }
   } else {
-    if (quality === 'best') {
-      args.push(
-        '-f',
-        'bv*[ext=mp4]+ba[ext=m4a]/bv*+ba/b',
-        '--merge-output-format',
-        'mp4',
-      );
-    } else if (['2160', '1440', '1080', '720', '480', '360'].includes(quality)) {
-      // L'ultima alternativa ignora la qualità: molti flussi HLS (player
-      // protetti, live) non hanno tutte le risoluzioni richieste e senza il
-      // fallback yt-dlp rifiuterebbe il download.
-      args.push(
-        '-f',
-        `bv*[height<=${quality}][ext=mp4]+ba[ext=m4a]/bv*[height<=${quality}]+ba/b[height<=${quality}]/bv*+ba/b`,
-        '--merge-output-format',
-        'mp4',
-      );
-    } else {
-      args.push('-f', 'bv*+ba/b', '--merge-output-format', 'mp4');
-    }
+    // "res" e` il lato corto: un video verticale 1080x1920 conta come 1080p.
+    // Se la qualita` chiesta non c'e`, yt-dlp prende la piu` vicina. A parita`
+    // di risoluzione vincono H.264 e AAC, che si aprono ovunque.
+    const res = ['2160', '1440', '1080', '720', '480', '360'].includes(quality) ? `res:${quality}` : 'res';
+    args.push(
+      '-f',
+      'bv*+ba/b',
+      '-S',
+      `lang,${res},fps,vcodec:h264,acodec:aac`,
+      '--merge-output-format',
+      'mp4',
+    );
   }
 
   if (!settings.playlist) args.push('--no-playlist');
-  if (settings.subtitles) {
+  const drop = extra.drop || new Set();
+  if (settings.subtitles && !drop.has('subtitles')) {
     args.push('--write-subs', '--write-auto-subs', '--sub-langs', (settings.sub_langs || 'en').trim() || 'en');
     if (settings.embed_subs) args.push('--embed-subs');
   }
-  if (settings.embed_thumb) args.push('--embed-thumbnail');
-  if (settings.metadata) {
+  // WAV e AAC grezzo non hanno posto per la copertina: yt-dlp fallirebbe.
+  const canEmbed = fmt === 'video' || !['wav', 'aac'].includes(audioFormat);
+  if (settings.embed_thumb && canEmbed && !drop.has('extras')) args.push('--embed-thumbnail');
+  if (settings.metadata && !drop.has('extras')) {
     args.push('--embed-metadata');
     // Nelle proprietà del file deve restare solo il nome: niente campo Titolo.
     args.push('--replace-in-metadata', 'post_process:title', '.*', '');
   }
-  if (settings.sponsorblock) {
+  if (settings.sponsorblock && !drop.has('sponsorblock')) {
     args.push('--sponsorblock-remove', 'sponsor,intro,outro,selfpromo,interaction');
   }
   if ((settings.rate_limit || '').trim()) args.push('-r', settings.rate_limit.trim());
   // Un solo --cookies-from-browser per tentativo: vince quello della strategia.
   // noCookies serve ai link diretti (TikTok): li` i cookie non servono e un
   // browser aperto farebbe fallire il download.
-  if (extra.cookies) args.push('--cookies-from-browser', extra.cookies);
+  if (extra.cookieFile) args.push('--cookies', extra.cookieFile);
+  else if (extra.cookies) args.push('--cookies-from-browser', extra.cookies);
   else if (!extra.noCookies && (settings.cookies_from || '').trim()) {
     args.push('--cookies-from-browser', settings.cookies_from.trim());
   }
@@ -543,20 +590,21 @@ function runYtDlp(job, executable, args) {
     });
     job.proc = proc;
 
-    let buffer = '';
-    const consume = (chunk) => {
-      buffer += chunk.toString();
-      const lines = buffer.split(/\r?\n/);
-      buffer = lines.pop() || '';
-      for (const line of lines) handleLine(job, line);
-    };
-
-    proc.stdout.on('data', consume);
-    proc.stderr.on('data', consume);
+    // Un buffer per flusso: stdout e stderr mescolati spezzerebbero le righe.
+    const rest = [];
+    for (const stream of [proc.stdout, proc.stderr]) {
+      const index = rest.push('') - 1;
+      stream.setEncoding('utf8');
+      stream.on('data', (chunk) => {
+        const lines = (rest[index] + chunk).split(/\r?\n|\r/);
+        rest[index] = lines.pop() || '';
+        for (const line of lines) handleLine(job, line);
+      });
+    }
 
     proc.on('error', reject);
     proc.on('close', (code) => {
-      if (buffer.trim()) handleLine(job, buffer);
+      for (const line of rest) if (line.trim()) handleLine(job, line);
       resolve(code);
     });
   });
@@ -574,7 +622,7 @@ async function resolveLink(job) {
   let resolveError = null;
   for (let attempt = 0; attempt < 2 && !resolved; attempt += 1) {
     if (attempt > 0) {
-      addLog(job, '[app] Nuovo tentativo di risoluzione...');
+      addLog(job, '[app] Resolving the link again...');
       await new Promise((resolve) => setTimeout(resolve, 2500));
     }
     try {
@@ -650,6 +698,75 @@ async function removeJobLeftovers(job, tempDir) {
   }
 }
 
+/** Errori per cui riprovare in un altro modo non serve. */
+const FINAL_KINDS = new Set(['removed', 'geo', 'live', 'drm', 'novideo', 'disk', 'engine']);
+/** Errori che si risolvono con una sessione. */
+const LOGIN_KINDS = new Set(['login', 'private', 'members', 'cookies']);
+/** Errori che un yt-dlp piu` recente puo` risolvere. */
+const ENGINE_KINDS = new Set(['unsupported', 'format', 'blocked', 'unknown']);
+const MAX_COOKIE_SOURCES = 6;
+
+/** Parte accessoria che ha fatto fallire il download: si riprova senza. */
+function optionalPart(message) {
+  const text = String(message || '');
+  if (/subtitle/i.test(text)) return 'subtitles';
+  if (/sponsorblock/i.test(text)) return 'sponsorblock';
+  if (/thumbnail|postprocessing:.*(?:metadata|embed)/i.test(text)) return 'extras';
+  return '';
+}
+
+const PART_WARNINGS = {
+  subtitles: 'Saved without subtitles: the site refused them.',
+  sponsorblock: 'Saved with sponsor segments: SponsorBlock did not answer.',
+  extras: 'Saved without cover art and file info: they could not be added.',
+};
+
+/** Player pubblico di Vimeo, che non chiede l'accesso come la pagina normale. */
+function vimeoPlayerUrl(rawUrl) {
+  const match = String(rawUrl || '').match(/^https?:\/\/(?:www\.)?vimeo\.com\/(\d+)(?:\/([0-9a-f]+))?\/?(?:[?#]|$)/i);
+  if (!match) return '';
+  return `https://player.vimeo.com/video/${match[1]}${match[2] ? `?h=${match[2]}` : ''}`;
+}
+
+/**
+ * Dopo un fallimento, le strategie che hanno ancora senso, in ordine. La prima
+ * non ancora provata e` la prossima; un elenco vuoto significa fermarsi.
+ */
+function fallbackStrategies(context) {
+  const { url, kind, auto, cookieFallback, chosen, usedAccount, cookieSources = [] } = context;
+  const list = [];
+  if (!auto || FINAL_KINDS.has(kind)) return list;
+  if (kind === 'network') return [{ key: 'again', label: 'trying again', wait: 3000 }];
+
+  const isTikTok = tiktok.isTikTok(url);
+  const gated = isLoginGated(url);
+  const anonymous = { key: 'anonymous', label: usedAccount ? 'without your account' : 'without cookies', noCookies: true };
+
+  if (usedAccount) list.push(anonymous);
+  if (isTikTok) list.push({ key: 'tiktok-api', label: 'TikTok public player', tiktok: true });
+  const player = vimeoPlayerUrl(url);
+  if (player) list.push({ key: 'vimeo-player', label: 'Vimeo embedded player', url: player, noCookies: true });
+  if (kind === 'blocked' && !isTikTok) {
+    list.push({ key: 'impersonate', label: 'connecting as a regular browser', impersonate: true });
+  }
+
+  const wantsSession = LOGIN_KINDS.has(kind) || (gated && ENGINE_KINDS.has(kind));
+  if (cookieFallback && wantsSession) {
+    for (const source of cookieSources.filter((item) => item.value !== chosen).slice(0, MAX_COOKIE_SOURCES)) {
+      list.push({ key: `cookies:${source.value}`, label: `cookies from ${source.label}`, cookies: source.value, ua: source.ua });
+    }
+  }
+  if (chosen && !usedAccount) list.push(anonymous);
+
+  if (isTikTok) list.push({ key: 'tiktok-page', label: 'TikTok player', resolve: true });
+  // La ricerca nella pagina serve ai siti sconosciuti: sui grandi siti
+  // troverebbe solo la schermata di accesso.
+  else if (!gated && ENGINE_KINDS.has(kind)) {
+    list.push({ key: 'page', label: 'searching for the video in the page', resolve: true });
+  }
+  return list;
+}
+
 async function runJob(job) {
   active += 1;
   job.status = 'running';
@@ -663,8 +780,7 @@ async function runJob(job) {
   try {
     tempDir = fs.mkdtempSync(path.join(os.tmpdir(), `molidowloader-${job.id}-`));
     const tools = await binaries.ensureToolLinks();
-    const current = binaries.getBinaries();
-    const ytdlp = current.ytdlp;
+    let ytdlp = binaries.getBinaries().ytdlp;
     if (!ytdlp.path) {
       throw new Error('yt-dlp not found. Update the binaries from Settings.');
     }
@@ -672,213 +788,135 @@ async function runJob(job) {
     const settings = job.settings || {};
     let targetUrl = job.target || job.url;
     // I brani Spotify hanno gia` un titolo pulito: va usato anche come nome file.
+    // Negli altri casi il nome lo decide yt-dlp, tranne per i flussi risolti qui.
     let extra = job.lockedTitle && job.title ? { title: job.title } : {};
 
     if (resolver.isSupported(job.url)) {
       addLog(job, `[app] Resolving ${new URL(job.url).hostname} link`);
       const resolved = await resolveLink(job);
       targetUrl = resolved.url;
-      extra = { title: resolved.title, headers: resolved.headers };
+      extra = { title: resolved.title || titleFromUrl(job.url), headers: resolved.headers || {} };
     }
 
-    // Se il download fallisce, l'app riprova da sola con altre impostazioni.
-    // Ogni browser con ogni profilo è una strategia: TikTok e gli altri siti
-    // con accesso rispondono solo alla sessione giusta, e il login può essere
-    // in un profilo diverso da quello predefinito.
     const automatic = settings.auto_retry !== false;
     const canCookies = settings.cookie_fallback !== false;
-    const twitchVod = twitch.videoId(job.url);
-    const isTikTok = tiktok.isTikTok(job.url);
-    const gated = isLoginGated(job.url);
     const chosen = String(settings.cookies_from || '').trim();
+    const site = job.source === 'spotify' ? null : sites.siteFor(job.url);
+    const cookieFile = path.join(tempDir, 'cookies.txt');
+    const usedAccount = Boolean(site) && (await accounts.exportCookies(site.id, cookieFile).catch(() => false));
     // Rilegge i profili a ogni job: se un browser e` stato chiuso nel frattempo
-    // il suo database torna leggibile e va provato nell'ordine giusto.
-    const allCookies = canCookies ? browsers.cookieSources(true) : [];
-    const chosenUa = chosen ? browsers.userAgentFor(chosen) : null;
-    const cookieStrategies = allCookies
-      .filter((source) => source.value !== chosen)
-      .map((source) => ({ label: `cookies from ${source.label}`, cookies: source.value, ua: source.ua }));
+    // il suo database torna leggibile.
+    const cookieSources = canCookies ? browsers.cookieSources(true) : [];
 
-    if (automatic && allCookies.length) {
-      const names = allCookies.slice(0, 8).map((source) => source.label).join(', ');
-      addLog(job, `[app] Cookie sources: ${names}${allCookies.length > 8 ? `, +${allCookies.length - 8}` : ''}`);
-    }
-    // Un browser aperto tiene il suo database cookie in uso esclusivo: yt-dlp
-    // non puo` copiarlo. Quei profili restano in coda, dopo i leggibili.
-    const openSources = allCookies.filter((source) => source.locked);
-    if (openSources.length) {
-      addLog(
-        job,
-        `[app] Browser open, cookie store locked (tried last): ${openSources.map((source) => source.label).join(', ')}`,
-      );
-    }
-
-    const strategies = [];
-
-    // Twitch: per alcune VOD il manifest dichiara la sola traccia audio. La
-    // rendition chunked dello stesso CDN contiene video e audio: la passiamo
-    // direttamente a yt-dlp prima di ogni altro tentativo.
-    if (twitchVod && settings.format !== 'audio') {
-      strategies.push({ label: 'Twitch full video stream', twitch: true });
-    }
-
-    // Primo tentativo: le impostazioni scelte (cookie compresi se selezionati).
     const baseStrategy = {
+      key: 'base',
       label: chosen ? `cookies from ${chosen}` : 'selected settings',
       cookies: chosen,
-      ua: chosenUa,
+      ua: chosen ? browsers.userAgentFor(chosen) : null,
     };
-
-    // La pagina TikTok normale chiede il login anche per i video pubblici,
-    // ma l'endpoint del player ufficiale dichiara gli mp4 senza sessione:
-    // per un video pubblico e` la via piu` rapida. I cookie restano subito
-    // dopo, per i contenuti privati o riservati a un account.
-    const tiktokApi = automatic && isTikTok ? { label: 'TikTok public player', tiktok: true } : null;
-
-    // Login obbligatorio: prima la sessione di ogni browser e profilo.
-    const cookiesFirst =
-      prefersCookiesFirst(job.url) && automatic && canCookies && !chosen && cookieStrategies.length > 0;
-    if (cookiesFirst) {
-      if (tiktokApi) strategies.push(tiktokApi);
-      strategies.push(...cookieStrategies, baseStrategy);
-    } else {
-      strategies.push(baseStrategy);
-      if (tiktokApi) strategies.push(tiktokApi);
-      if (automatic && canCookies) strategies.push(...cookieStrategies);
-    }
-
-    if (automatic && isTikTok) {
-      // Se l'API del player non basta, il player embed nel browser interno
-      // puo` comunque restituire l'mp4; poi un UA desktop diverso.
-      strategies.push({ label: 'TikTok player', resolve: true });
-      strategies.push({ label: 'TikTok desktop user-agent', ua: browsers.userAgent('chrome', 0) });
-    }
-
-    if (automatic && chosen) {
-      strategies.push({ label: 'selected settings without cookies', cookies: '', noCookies: true });
-    }
-
-    if (automatic && !isTikTok) {
-      strategies.push({ label: 'searching for the stream in the page', resolve: true });
-    }
-
+    const firstStrategy = usedAccount
+      ? { key: 'account', label: `your ${site.label} account`, account: true }
+      : baseStrategy;
+    // Twitch: per alcune VOD il manifest dichiara la sola traccia audio. La
+    // rendition chunked dello stesso CDN contiene video e audio.
+    const twitchVod = twitch.videoId(job.url);
+    let strategy =
+      twitchVod && settings.format !== 'audio'
+        ? { key: 'twitch', label: 'Twitch full video stream', twitch: true }
+        : firstStrategy;
 
     let failure = '';
-    // Il primo errore di yt-dlp e` il piu` preciso: i tentativi successivi
-    // (cookie, ricerca del flusso) aggiungono messaggi generici del resolver.
-    let firstFailure = '';
-    // app-bound encryption vale per il singolo profilo: se uno non si apre,
-    // gli altri dello stesso browser vanno provati lo stesso.
+    // Il messaggio piu` utile tra tutti i tentativi, mostrato se falliscono tutti.
+    let mainFailure = '';
+    let mainKind = 'unknown';
+    let engineChecked = false;
+    const tried = new Set();
+    const drop = new Set();
     const lockedProfiles = new Set();
     const busyBrowsers = new Set();
-    for (let index = 0; index < strategies.length; index += 1) {
-      if (job.cancelled) break;
-      const strategy = strategies[index];
-      const cookieSource = String(strategy.cookies || '');
-      if (cookieSource && lockedProfiles.has(cookieSource)) {
-        addLog(job, `[app] Skipping ${strategy.label}: this profile is not readable`);
-        continue;
-      }
-      let attemptUrl = targetUrl;
-      let attemptExtra = { ...extra };
 
-      if (index > 0) {
-        job.note = strategy.label;
+    const nextStrategy = () => {
+      if (strategy.key === 'twitch') return firstStrategy;
+      const options = fallbackStrategies({
+        url: job.url,
+        kind: mainKind,
+        auto: automatic,
+        cookieFallback: canCookies,
+        chosen,
+        usedAccount,
+        cookieSources,
+      });
+      return options.find((option) => !tried.has(option.key) && !lockedProfiles.has(option.cookies)) || null;
+    };
+
+    while (strategy && !job.cancelled) {
+      if (tried.size) {
+        job.note = `Trying: ${strategy.label}`;
         job.progress = 0;
         job.speed = '';
         job.eta = '';
         addLog(job, `[app] Retrying: ${strategy.label}`);
         emit(job, true);
+        if (strategy.wait) await new Promise((resolve) => setTimeout(resolve, strategy.wait));
+      }
+      tried.add(strategy.key);
+
+      let attemptUrl = strategy.url || targetUrl;
+      let attemptExtra = { ...extra, drop };
+      if (strategy.account) {
+        attemptExtra = { ...attemptExtra, cookieFile, userAgent: accounts.userAgent() };
       }
       if (strategy.cookies) attemptExtra = { ...attemptExtra, cookies: strategy.cookies };
       if (strategy.ua) attemptExtra = { ...attemptExtra, userAgent: strategy.ua };
+      if (strategy.noCookies) attemptExtra = { ...attemptExtra, noCookies: true };
+      if (strategy.impersonate) attemptExtra = { ...attemptExtra, impersonate: true };
 
-      if (strategy.twitch) {
+      if (strategy.twitch || strategy.tiktok || strategy.resolve) {
+        const tag = strategy.twitch ? 'twitch' : strategy.tiktok ? 'tiktok' : 'resolve';
+        const log = (line) => addLog(job, `[${tag}] ${line}`);
         try {
-          const found = await twitch.resolveVod(job.url, (line) => addLog(job, `[twitch] ${line}`), {
-            maxHeight: parseInt(settings.quality, 10) || 0,
-          });
-          attemptUrl = found.url;
-          attemptExtra = {
-            ...attemptExtra,
-            title: found.title || attemptExtra.title || titleFromUrl(job.url),
-            headers: { ...(attemptExtra.headers || {}), ...(found.headers || {}) },
-          };
-          if (found.title) job.title = found.title;
-          job.resolvedFrom = job.url;
-          addLog(job, '[app] Twitch stream found: video and audio in one playlist.');
-          emit(job, true);
-        } catch (error) {
-          failure = error && error.message ? error.message : String(error);
-          addLog(job, `[twitch] ${failure}`);
-          continue;
-        }
-      }
-
-      if (strategy.tiktok) {
-        try {
-          const found = await tiktok.resolve(job.url, (line) => addLog(job, `[tiktok] ${line}`));
-          attemptUrl = found.url;
-          attemptExtra = {
-            ...attemptExtra,
-            title: found.title || attemptExtra.title,
-            headers: { ...(attemptExtra.headers || {}), ...(found.headers || {}) },
-            // Link CDN diretto: nessun cookie, altrimenti un browser aperto
-            // bloccherebbe il download con il suo database in uso.
-            noCookies: true,
-          };
-          if (found.title) job.title = found.title;
-          job.resolvedFrom = job.url;
-          addLog(job, '[app] TikTok mp4 found through the public player (no login needed).');
-          emit(job, true);
-        } catch (error) {
-          failure = error && error.message ? error.message : String(error);
-          addLog(job, `[tiktok] ${failure}`);
-          continue;
-        }
-      }
-
-      if (strategy.resolve) {
-        try {
-          const found = await resolver.resolveAuto(job.url, (line) => addLog(job, `[resolve] ${line}`));
+          let found = null;
+          if (strategy.twitch) {
+            found = await twitch.resolveVod(job.url, log, { maxHeight: parseInt(settings.quality, 10) || 0 });
+          } else if (strategy.tiktok) {
+            found = await tiktok.resolve(job.url, log);
+          } else {
+            found = await resolver.resolveAuto(job.url, log);
+          }
           if (!found || !found.url) {
-            failure = 'No video found on the page: the site does not expose a downloadable stream.';
-            addLog(job, `[app] ${failure}`);
-            continue;
+            throw new Error('No video found on the page: the site does not expose a downloadable stream.');
           }
           attemptUrl = found.url;
           attemptExtra = {
+            ...attemptExtra,
             title: found.title || attemptExtra.title || titleFromUrl(job.url),
-            headers: { ...(attemptExtra.headers || {}), ...(found.headers || {}) },
+            titleId: strategy.tiktok ? found.id : '',
+            headers: found.headers || {},
           };
+          // Link CDN diretto: nessun cookie, un browser aperto lo bloccherebbe.
+          if (strategy.tiktok) attemptExtra.noCookies = true;
           if (found.title) job.title = found.title;
           job.resolvedFrom = job.url;
           addLog(job, `[app] Stream found (${new URL(found.url).hostname}).`);
           emit(job, true);
         } catch (error) {
           failure = error && error.message ? error.message : String(error);
-          addLog(job, `[app] Stream search failed: ${failure}`);
+          addLog(job, `[${tag}] ${failure}`);
+          strategy = nextStrategy();
           continue;
         }
       }
-
-      if (!usableTitle(attemptExtra.title)) {
-        const inferred = titleFromUrl(job.url);
-        if (inferred) attemptExtra = { ...attemptExtra, title: inferred };
-      }
+      if (job.cancelled) break;
 
       job.artifactPrefix = usableTitle(attemptExtra.title) || job.artifactPrefix || '';
+      job.parts = [];
       const args = buildArgs(attemptUrl, settings, ytdlp.path, tools.binDir, process.execPath, {
         ...attemptExtra,
         tempDir,
         playlistFolder: job.playlistFolder || '',
       });
-      addLog(
-        job,
-        `[app] yt-dlp started (${args.includes('--no-playlist') ? 'single video' : 'playlist'})${
-          strategy.cookies ? ` · cookies from ${strategy.cookies}` : ''
-        }`,
-      );
+      const wholePlaylist = !args.includes('--no-playlist');
+      addLog(job, `[app] yt-dlp ${ytdlp.version || ''} started (${wholePlaylist ? 'playlist' : 'single video'})`);
       const logStart = job.log.length;
       let code = -1;
       try {
@@ -887,18 +925,13 @@ async function runJob(job) {
         addLog(job, `[app error] ${error && error.message ? error.message : error}`);
       }
       job.proc = null;
+      if (job.cancelled) break;
 
-      if (job.cancelled) {
-        job.status = 'cancelled';
-        break;
-      }
-      if (code === 0) {
-        if (!job.files.length) {
-          for (const line of job.log) {
-            if (line.startsWith('FILE|')) addFile(job, fileFromLine(line));
-          }
-        }
+      const errorCount = job.log.slice(logStart).filter((line) => /^ERROR:/.test(line)).length;
+      // In una playlist un elemento rotto non deve far fallire gli altri.
+      const partial = code !== 0 && wholePlaylist && job.playlistTotal > 1 && job.files.length > 0;
 
+      if (code === 0 || partial) {
         // Alcuni siti (Twitch compreso) servono per qualche ora una VOD con
         // la sola traccia audio, ma yt-dlp la salva comunque come .mp4.
         if (settings.format !== 'audio' && job.files.length) {
@@ -910,7 +943,7 @@ async function runJob(job) {
               break;
             }
           }
-          if (!anyVideo) {
+          if (!anyVideo && twitchVod) {
             for (const file of job.files) {
               try {
                 fs.rmSync(file.path, { force: true });
@@ -919,45 +952,73 @@ async function runJob(job) {
               }
             }
             job.files = [];
-            failure =
-              twitchVod || isTwitchUrl(job.url)
-                ? 'Twitch is still processing this video: only audio is available right now. Try again in a few minutes.'
-                : 'The site only returned an audio stream, so there is no video to save.';
+            failure = 'Twitch is still processing this video: only audio is available right now. Try again in a few minutes.';
+            mainFailure = failure;
+            mainKind = 'twitchProcessing';
             addLog(job, `[app] ${failure}`);
-            // Spotify e` sempre audio: per gli altri si prova la strategia dopo.
-            if (job.source === 'spotify') break;
+            strategy = nextStrategy();
             continue;
           }
+          if (!anyVideo) job.warning = 'The site only offered an audio track for this link.';
         }
 
         job.status = 'done';
         job.progress = 100;
         job.eta = '';
         job.note = '';
+        if (partial) {
+          job.warning = `${job.files.length} saved, ${errorCount || 'some'} could not be downloaded (see the log).`;
+        } else if (drop.size) {
+          job.warning = PART_WARNINGS[[...drop][0]];
+        }
         break;
       }
 
       failure = errorFromLog(job, logStart) || `yt-dlp exited with code ${code}`;
-      // Un errore del browser (cookie cifrati o database in uso) non deve
-      // oscurare il vero motivo del fallimento, tipo il login richiesto.
-      const cookieStoreError = /Failed to decrypt with DPAPI|app-bound encryption|could not copy .*cookie database|could not find .*cookies database/i.test(
-        failure,
-      );
-      if (!firstFailure || (!cookieStoreError && /DPAPI|cookie database/i.test(firstFailure))) {
-        firstFailure = failure;
+      addLog(job, `[app] Attempt failed: ${failure}`);
+      const kind = errors.explain(failure, { url: job.url }).kind;
+      const cookieSource = String(strategy.cookies || '');
+      if (cookieSource && kind === 'cookies') {
+        lockedProfiles.add(cookieSource);
+        if (/could not copy/i.test(failure)) busyBrowsers.add(cookieSource.split(':')[0]);
       }
-      if (cookieSource) {
-        if (/Failed to decrypt with DPAPI|app-bound encryption/i.test(failure)) {
-          lockedProfiles.add(cookieSource);
-          addLog(job, `[app] ${strategy.label}: profile protected by app-bound encryption, trying the next one.`);
-        } else if (/could not copy .*cookie database|resource busy|permission denied/i.test(failure)) {
-          busyBrowsers.add(cookieSource.split(':')[0]);
-          addLog(job, `[app] ${strategy.label}: the browser is open and locks its cookie database.`);
-        } else if (/could not find .*cookies database/i.test(failure)) {
-          lockedProfiles.add(cookieSource);
+
+      // Sottotitoli, copertina o SponsorBlock: si rifa` lo stesso tentativo senza.
+      const part = optionalPart(failure);
+      if (part && !drop.has(part)) {
+        drop.add(part);
+        tried.delete(strategy.key);
+        addLog(job, `[app] Retrying without ${part}.`);
+        continue;
+      }
+
+      // Un errore sui cookie del browser non deve coprire il motivo vero.
+      if (!mainFailure || mainKind === 'cookies' || FINAL_KINDS.has(kind) || kind === 'private') {
+        mainFailure = failure;
+        mainKind = kind;
+      }
+
+      // Un sito cambiato spesso si risolve con un yt-dlp nuovo: si controlla
+      // una volta, e se c'e` si ricomincia da capo.
+      if (!engineChecked && ENGINE_KINDS.has(kind) && prefs.get().autoUpdateEngine) {
+        engineChecked = true;
+        job.note = 'Checking for a newer download engine…';
+        emit(job, true);
+        const update = await binaries.autoUpdateYtDlp(30 * 60 * 1000).catch((error) => {
+          addLog(job, `[app] Engine update failed: ${error.message}`);
+          return null;
+        });
+        if (update && update.updated) {
+          addLog(job, `[app] yt-dlp updated to ${update.version}.`);
+          ytdlp = binaries.getBinaries().ytdlp;
+          tried.clear();
+          mainFailure = '';
+          mainKind = 'unknown';
+          strategy = firstStrategy;
+          continue;
         }
       }
-      addLog(job, `[app] Attempt failed: ${failure}`);
+      strategy = nextStrategy();
     }
 
     if (job.cancelled) {
@@ -965,33 +1026,17 @@ async function runJob(job) {
     } else if (job.status !== 'done') {
       job.status = 'error';
       job.note = '';
-      let message = firstFailure || failure || 'Download failed.';
+      let message = mainFailure || failure || 'Download failed.';
       // I link dei player scadono: il messaggio aiuta a rifare la risoluzione.
-      if (job.resolvedFrom && /403|401|forbidden|expired|token/i.test(`${message} ${job.log.join(' ')}`)) {
+      if (job.resolvedFrom && /\b(?:403|401)\b|forbidden|expired/i.test(message)) {
         message = `${message} — The player link may have expired: try resolving it from the site again.`;
       }
-      job.error = message;
       job.errorInfo = errors.explain(message, { url: job.url, title: job.title });
-      if (isTikTok) {
-        addLog(
-          job,
-          '[app] TikTok refused the video: the link may be private or expired. Sign in with Chrome, Brave, Edge or Firefox and Retry to use that session.',
-        );
-      } else if (gated) {
-        addLog(
-          job,
-          '[app] This site serves the video to a signed-in session: sign in with Chrome, Brave, Edge or Firefox (the app reads every browser and profile), then Retry.',
-        );
-      }
       if (busyBrowsers.size) {
         const names = [...busyBrowsers].map((id) => BROWSER_NAMES[id] || id).join(', ');
-        message += ` ${names} was open, so its cookie database was locked: close it and Retry to use that session.`;
+        message += ` ${names} was open, so its cookie database was locked.`;
       }
-      if (lockedProfiles.size) {
-        message +=
-          ' Some browser profiles are protected by app-bound encryption; the app already used the other profiles and browsers.';
-      }
-      if (busyBrowsers.size || lockedProfiles.size) job.error = message;
+      job.error = message;
     }
   } catch (error) {
     job.status = job.cancelled ? 'cancelled' : 'error';
@@ -1026,6 +1071,46 @@ function schedule() {
   }
 }
 
+function createJob(data) {
+  const job = {
+    id: newId(),
+    url: data.url,
+    target: data.target || data.url,
+    settings: data.settings || {},
+    title: data.title || '',
+    status: 'queued',
+    progress: 0,
+    speed: '',
+    eta: '',
+    size: '',
+    files: [],
+    error: '',
+    errorInfo: null,
+    warning: '',
+    note: data.note || '',
+    playlist: data.playlist || '',
+    playlistTotal: data.playlistTotal || 0,
+    playlistKind: data.playlistKind || '',
+    playlistFolder: data.playlistFolder || '',
+    linkKind: data.linkKind || '',
+    source: data.source || '',
+    lockedTitle: Boolean(data.lockedTitle),
+    artifactPrefix: data.artifactPrefix || '',
+    parts: [],
+    log: [],
+    createdAt: Date.now(),
+    startedAt: null,
+    finishedAt: null,
+    proc: null,
+    cancelled: false,
+    emitTimer: null,
+  };
+  jobs.set(job.id, job);
+  queue.push(job.id);
+  emit(job, true);
+  return job;
+}
+
 async function start(payload) {
   const urls = Array.isArray(payload && payload.urls) ? payload.urls : [];
   const settings = (payload && payload.settings) || {};
@@ -1037,7 +1122,9 @@ async function start(payload) {
     try {
       const parsed = new URL(value);
       if (!['http:', 'https:'].includes(parsed.protocol)) continue;
-      valid.push(parsed.toString());
+      // Una parola sola non e` un indirizzo.
+      if (!parsed.hostname.includes('.') && parsed.hostname !== 'localhost') continue;
+      if (!valid.includes(parsed.toString())) valid.push(parsed.toString());
     } catch {
       /* ignora URL non validi */
     }
@@ -1047,42 +1134,7 @@ async function start(payload) {
   if (valid.length > 20) throw new Error('Maximum 20 links at a time.');
 
   const created = [];
-  const createJob = (data) => {
-    const job = {
-      id: newId(),
-      url: data.url,
-      target: data.target || data.url,
-      settings: data.settings || settings,
-      title: data.title || '',
-      status: 'queued',
-      progress: 0,
-      speed: '',
-      eta: '',
-      size: '',
-      files: [],
-      error: '',
-      errorInfo: null,
-      note: data.note || '',
-      playlist: data.playlist || '',
-      playlistTotal: data.playlistTotal || 0,
-      playlistKind: data.playlistKind || '',
-      playlistFolder: data.playlistFolder || '',
-      linkKind: data.linkKind || '',
-      source: data.source || '',
-      lockedTitle: Boolean(data.lockedTitle),
-      log: [],
-      createdAt: Date.now(),
-      startedAt: null,
-      finishedAt: null,
-      proc: null,
-      cancelled: false,
-      emitTimer: null,
-    };
-    jobs.set(job.id, job);
-    queue.push(job.id);
-    created.push(publicJob(job));
-    emit(job, true);
-  };
+  const add = (data) => created.push(publicJob(createJob({ settings, ...data })));
 
   for (const url of valid) {
     const info = links.info(url);
@@ -1098,7 +1150,7 @@ async function start(payload) {
       const single = expanded.type === 'track' || expanded.tracks.length === 1;
       for (const track of expanded.tracks) {
         if (created.length >= 200) break;
-        createJob({
+        add({
           url: track.url || url,
           target: spotify.searchQuery(track),
           title: [track.artists, track.title].filter(Boolean).join(' - '),
@@ -1124,7 +1176,7 @@ async function start(payload) {
       playlistLink ||
       (Boolean(settings.playlist) && (info.hasPlaylist || info.kind === 'channel'));
     const serviceLabel = info.serviceLabel || info.host || 'Site';
-    createJob({
+    add({
       url,
       settings: wantsPlaylist ? { ...settings, playlist: true } : settings,
       note: wantsPlaylist ? `Playlist detected · ${serviceLabel}` : '',
@@ -1139,11 +1191,22 @@ async function start(payload) {
   return created;
 }
 
-/** Rilancia un download fallito con le stesse impostazioni del job. */
+/**
+ * Rilancia un download fallito o annullato: stesso brano, stessa cartella di
+ * playlist e stesse impostazioni; la scheda vecchia sparisce dalla coda.
+ */
 function retry(id) {
-  const job = jobs.get(id);
-  if (!job) throw new Error('Download not found');
-  return start({ urls: [job.url], settings: job.settings || {} });
+  const old = jobs.get(id);
+  if (!old) throw new Error('Download not found');
+  if (!['error', 'cancelled'].includes(old.status)) return [publicJob(old)];
+  jobs.delete(id);
+  const job = createJob({
+    ...old,
+    title: old.lockedTitle ? old.title : '',
+    note: '',
+  });
+  schedule();
+  return [publicJob(job)];
 }
 
 function cancel(id) {
@@ -1156,6 +1219,20 @@ function cancel(id) {
   job.eta = '';
   emit(job, true);
   return publicJob(job);
+}
+
+/** Alla chiusura dell'app: nessun yt-dlp o ffmpeg deve restare in esecuzione. */
+function shutdown() {
+  queue.length = 0;
+  for (const job of jobs.values()) {
+    job.cancelled = true;
+    if (!job.proc || !job.proc.pid) continue;
+    if (binaries.isWin) {
+      spawnSync('taskkill', ['/PID', String(job.proc.pid), '/T', '/F'], { windowsHide: true, timeout: 5000 });
+    } else {
+      killTree(job.proc);
+    }
+  }
 }
 
 function list() {
@@ -1193,7 +1270,11 @@ module.exports = {
   onUpdate,
   schedule,
   maxActive,
+  shutdown,
   buildArgs,
+  fallbackStrategies,
+  optionalPart,
+  handleLine,
   titleFromUrl,
   usableTitle,
   installedBrowsers,

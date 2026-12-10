@@ -38,6 +38,8 @@ const PREF_DEFAULTS = {
   cookiesFrom: '',
   // Tiene il titolo della pagina come nome del file (niente id del CDN).
   keepTitle: true,
+  // Tiene yt-dlp all'ultima versione: i siti cambiano spesso.
+  autoUpdateEngine: true,
 };
 const PREF_LIMITS = {
   maxParallel: { min: 1, max: 8 },

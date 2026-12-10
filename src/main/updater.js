@@ -92,7 +92,7 @@ function setupEvents() {
         lastCheckedAt: Date.now(),
         isPortable: true,
         portableUrl: 'https://molinays.github.io/MoliDownloader/portable.html',
-        message: `Nuova versione ${info && info.version ? 'v' + info.version : ''} disponibile.`,
+        message: `New version ${info && info.version ? 'v' + info.version + ' ' : ''}available.`,
       });
       return;
     }

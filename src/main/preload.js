@@ -13,6 +13,7 @@ const channels = new Set([
   'deps:progress',
   'update:status',
   'binaries:ready',
+  'engine:updated',
 ]);
 
 function on(channel, listener) {
@@ -72,6 +73,9 @@ contextBridge.exposeInMainWorld('moli', {
   listJobs: () => ipcRenderer.invoke('download:list'),
   clearFinished: () => ipcRenderer.invoke('download:clear'),
   updateYtDlp: () => ipcRenderer.invoke('ytdlp:update'),
+  accountsList: () => ipcRenderer.invoke('accounts:list'),
+  accountSignIn: (id) => ipcRenderer.invoke('accounts:signIn', id),
+  accountSignOut: (id) => ipcRenderer.invoke('accounts:signOut', id),
 
   probeFile: (filePath) => ipcRenderer.invoke('editor:probe', filePath),
   exportProject: (project) => ipcRenderer.invoke('editor:export', project),

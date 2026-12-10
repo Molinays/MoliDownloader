@@ -137,7 +137,7 @@ function info(rawUrl) {
     if (!parts) return result;
     result.kind = parts.type === 'track' ? 'track' : parts.type;
     result.isPlaylist = parts.type === 'playlist' || parts.type === 'album';
-    result.playlistId = parts.isPlaylist ? parts.id : '';
+    result.playlistId = result.isPlaylist ? parts.id : '';
     result.playlistLabel = parts.type === 'album' ? 'Spotify album' : parts.type === 'playlist' ? 'Spotify playlist' : '';
     return result;
   }

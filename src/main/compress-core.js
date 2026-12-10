@@ -4,6 +4,7 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const { samePath } = require('./media-core');
 const { spawn, execFile } = require('child_process');
 
 const isWin = process.platform === 'win32';
@@ -522,6 +523,7 @@ function buildAudioSelection(source, options, container) {
     throw new Error('To merge audio tracks, choose an encoding codec instead of "Copy"');
   }
 
+  const warnings = [];
   let loudnorm = Boolean(options.audioLoudnorm);
   if (loudnorm && codec === 'copy') {
     // loudnorm è un filtro: serve ricodificare, non si può copiare il flusso.
@@ -537,7 +539,6 @@ function buildAudioSelection(source, options, container) {
     throw new Error('Enter a valid audio bitrate');
   }
 
-  const warnings = [];
   if (codec === 'copy' && container === 'mp4') {
     const incompatible = tracks.filter(
       (track) => !['aac', 'ac3', 'eac3', 'mp3', 'alac'].includes(track.codec),
@@ -583,7 +584,7 @@ function audioOutputMetadataArgs(selection, source, options) {
   const args = [];
   if (!selection.tracks.length) return args;
   if (selection.merge) {
-    args.push('-metadata:s:a:0', 'title=Traccia audio mixata');
+    args.push('-metadata:s:a:0', 'title=Mixed audio');
     return args;
   }
   selection.tracks.forEach((track, index) => {
@@ -1071,11 +1072,12 @@ function compressVideo({ ffmpegPath, ffprobePath, sourcePath, options, outputPat
     }
     const resolvedOutput = path.resolve(outputPath);
     if (resolvedOutput.length > 4096) throw new Error('Output path is too long');
-    if (path.resolve(sourcePath) === resolvedOutput) {
+    if (samePath(sourcePath, resolvedOutput)) {
       throw new Error('The output file cannot be the same as the input file');
     }
 
     const source = await probeSource(ffprobePath, sourcePath);
+    if (cancelled) throw new Error('Compression cancelled');
     if (!source.hasVideo) throw new Error('The selected file has no video');
     const plan = buildCompressPlan({ source, options, outputPath });
     const warnings = [...plan.warnings];
@@ -1195,7 +1197,8 @@ function compressVideo({ ffmpegPath, ffprobePath, sourcePath, options, outputPat
 
       let finalRun = await runFinal(plan.args);
       let usedHwaccel = Boolean(plan.hwaccel);
-      if (finalRun.code !== 0 && plan.hwaccel) {
+      // Annullando, il ripiego software non deve far ripartire la codifica.
+      if (!cancelled && finalRun.code !== 0 && plan.hwaccel) {
         try {
           if (fs.existsSync(tempOutput)) fs.unlinkSync(tempOutput);
         } catch {
@@ -1214,7 +1217,7 @@ function compressVideo({ ffmpegPath, ffprobePath, sourcePath, options, outputPat
         finalRun = await runFinal(fallbackArgs);
         usedHwaccel = false;
         if (finalRun.code === 0) {
-          warnings.push('Decodifica GPU non disponibile: ho usato la decodifica software.');
+          warnings.push('GPU decoding was not available: software decoding was used.');
         }
       }
       if (cancelled) throw new Error('Compression cancelled');
@@ -1224,7 +1227,7 @@ function compressVideo({ ffmpegPath, ffprobePath, sourcePath, options, outputPat
           plan.encoderId,
         );
       }
-      if (!fs.existsSync(tempOutput)) throw new Error('FFmpeg non ha prodotto il file di output');
+      if (!fs.existsSync(tempOutput)) throw new Error('FFmpeg did not produce the output file');
       const stat = fs.statSync(tempOutput);
       if (!stat.size) throw new Error('The compressed file is empty');
       try {
@@ -1286,13 +1289,13 @@ function compressVideo({ ffmpegPath, ffprobePath, sourcePath, options, outputPat
       } catch {
         /* ignore */
       }
-      for (const suffix of ['', '.mbtree', '.log', '.log.mbtree']) {
-        try {
-          const candidate = `${passLogBase}${suffix}`;
-          if (fs.existsSync(candidate)) fs.unlinkSync(candidate);
-        } catch {
-          /* ignore */
+      // FFmpeg aggiunge i suoi suffissi (-0.log, -0.log.mbtree): via tutto.
+      try {
+        for (const name of fs.readdirSync(os.tmpdir())) {
+          if (name.startsWith(path.basename(passLogBase))) fs.rmSync(path.join(os.tmpdir(), name), { force: true });
         }
+      } catch {
+        /* ignore */
       }
     }
   })();

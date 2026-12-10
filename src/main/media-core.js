@@ -482,9 +482,26 @@ function buildExportPlan({ project, infos, target, fps, audioOnly }) {
   return { args, totalDuration, normalized, target, fps: totalFps, format };
 }
 
+/** Stesso file su disco, anche con maiuscole diverse (Windows) o tramite link. */
+function samePath(a, b) {
+  const clean = (value) => {
+    let full = path.resolve(String(value || ''));
+    try {
+      full = fs.realpathSync.native(full);
+    } catch {
+      /* il file non esiste ancora */
+    }
+    return process.platform === 'win32' ? full.toLowerCase() : full;
+  };
+  return clean(a) === clean(b);
+}
+
 function exportMontage({ ffmpegPath, ffprobePath, project, outputPath, onProgress }) {
   let child = null;
   let cancelled = false;
+  // Vero solo quando FFmpeg sta scrivendo l'output: prima, quel file e` ancora
+  // dell'utente e un errore non deve cancellarlo.
+  let writing = false;
 
   const promise = (async () => {
     if (!ffmpegPath) throw new Error('FFmpeg not found');
@@ -492,6 +509,10 @@ function exportMontage({ ffmpegPath, ffprobePath, project, outputPath, onProgres
       throw new Error('Add at least one clip to the timeline');
     }
     if (!outputPath) throw new Error('Choose an output file');
+    const sources = [...project.clips.map((clip) => clip.path), project.music && project.music.path];
+    if (sources.some((source) => source && samePath(source, outputPath))) {
+      throw new Error('The export cannot overwrite one of its own source files: choose another name.');
+    }
 
     fs.mkdirSync(path.dirname(outputPath), { recursive: true });
 
@@ -524,11 +545,14 @@ function exportMontage({ ffmpegPath, ffprobePath, project, outputPath, onProgres
 
     if (!audioOnly) {
       const { width, height } = plan.target;
-      if (width < 2 || height < 2) throw new Error('Risoluzione di output non valida');
+      if (width < 2 || height < 2) throw new Error('Invalid output resolution');
     }
 
     const args = [...plan.args, outputPath];
     const stderrChunks = [];
+    // Annullato mentre si leggevano le clip: FFmpeg non deve nemmeno partire.
+    if (cancelled) throw new Error('Export cancelled');
+    writing = true;
 
     const exitCode = await new Promise((resolve, reject) => {
       child = spawn(ffmpegPath, args, { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
@@ -568,7 +592,7 @@ function exportMontage({ ffmpegPath, ffprobePath, project, outputPath, onProgres
     try {
       stat = fs.statSync(outputPath);
     } catch {
-      throw new Error('FFmpeg non ha prodotto il file di output');
+      throw new Error('FFmpeg did not produce the output file');
     }
     if (!stat.size) throw new Error('The exported file is empty');
 
@@ -590,7 +614,7 @@ function exportMontage({ ffmpegPath, ffprobePath, project, outputPath, onProgres
 
   promise.catch(() => {
     try {
-      if (fs.existsSync(outputPath)) fs.unlinkSync(outputPath);
+      if (writing && fs.existsSync(outputPath)) fs.unlinkSync(outputPath);
     } catch {
       /* ignore */
     }
@@ -600,6 +624,7 @@ function exportMontage({ ffmpegPath, ffprobePath, project, outputPath, onProgres
 }
 
 module.exports = {
+  samePath,
   probe,
   createThumbnail,
   createWaveform,

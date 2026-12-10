@@ -118,6 +118,13 @@ async function resolve(rawUrl, onLog) {
 
   const item = Array.isArray(json.items) ? json.items[0] : null;
   if (!item) {
+    // Un codice diverso da zero e` TikTok che rifiuta la richiesta (limite di
+    // frequenza, regione): non dice niente sul video.
+    if (json.status_code) {
+      throw new Error(
+        `TikTok refused the public player request (${json.status_code}${json.status_msg ? `: ${json.status_msg}` : ''}).`,
+      );
+    }
     throw new Error('TikTok did not return this video: it may be private, removed or region-locked.');
   }
 

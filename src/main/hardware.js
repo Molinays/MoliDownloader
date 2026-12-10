@@ -407,7 +407,7 @@ const AUDIO_CODECS = [
   },
   {
     id: 'copy',
-    label: 'Copia (passthrough)',
+    label: 'Copy (passthrough)',
     containers: ['mp4', 'mkv'],
     lossy: false,
     defaultBitrate: 0,
@@ -417,7 +417,7 @@ const AUDIO_CODECS = [
 
 const CONTAINERS = [
   { id: 'mp4', label: 'MP4 · maximum compatibility', extension: 'mp4' },
-  { id: 'mkv', label: 'MKV · tutte le tracce e formati', extension: 'mkv' },
+  { id: 'mkv', label: 'MKV · all tracks and formats', extension: 'mkv' },
   { id: 'webm', label: 'WebM · VP9/AV1 + Opus', extension: 'webm' },
 ];
 

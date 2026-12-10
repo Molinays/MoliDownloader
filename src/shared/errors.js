@@ -9,6 +9,7 @@
  */
 
 const links = require('./links');
+const sites = require('./sites');
 
 /**
  * Ogni tipo ha: codice, icona (glifo mostrato nel popup), titolo, messaggio,
@@ -22,7 +23,7 @@ const KINDS = {
     title: 'This link needs an account',
     message:
       '{service} asks for a signed-in session before it plays this link. Without that session the download cannot start.',
-    hint: 'Sign in in your browser, come back here and press Retry: the download can use those cookies automatically.',
+    hint: 'Sign in and the download restarts by itself. Chrome and Edge keep their cookies locked, so signing in inside the app (or in Firefox) is the way that works.',
     action: 'login',
   },
   private: {
@@ -31,7 +32,7 @@ const KINDS = {
     title: 'This content is private',
     message:
       'The owner of this link did not make it public, so it cannot be read without being signed in as that account.',
-    hint: 'Open the link in your browser: if you can watch it there, sign in with that account and retry with browser cookies enabled.',
+    hint: 'If you can watch it with your account, sign in with that account and retry.',
     action: 'login',
   },
   members: {
@@ -40,7 +41,16 @@ const KINDS = {
     title: 'Only for members or subscribers',
     message:
       'This video is reserved for a paid membership channel. yt-dlp can read it only from an account that is subscribed.',
-    hint: 'Sign in with the subscribed account in your browser, then retry: the app can borrow those cookies.',
+    hint: 'Sign in with the subscribed account, then retry.',
+    action: 'login',
+  },
+  cookies: {
+    code: 'MD-104',
+    icon: 'lock',
+    title: 'Browser cookies could not be read',
+    message:
+      'The browser keeps its cookies encrypted or locked, so yt-dlp cannot use that session. Chrome and Edge do this on Windows.',
+    hint: 'Sign in inside the app, or pick Firefox in the cookie setting.',
     action: 'login',
   },
   geo: {
@@ -49,7 +59,7 @@ const KINDS = {
     title: 'Locked to another country',
     message:
       'The site serves this content only in some countries and your network is outside that list.',
-    hint: 'Try a proxy or VPN from the right country in Advanced mode. The app cannot bypass a regional block on its own.',
+    hint: 'Set a proxy from the right country in Advanced mode, or use a VPN. The app cannot bypass a regional block on its own.',
     action: 'none',
   },
   removed: {
@@ -104,6 +114,31 @@ const KINDS = {
     message:
       'The VOD exists, but Twitch served only the audio track. Its video rendition is not available yet for this recording.',
     hint: 'Wait a few minutes and retry: once Twitch finishes the video rendition the app downloads the full stream with sound.',
+    action: 'retry',
+  },
+  novideo: {
+    code: 'MD-305',
+    icon: 'cross',
+    title: 'There is no video in this post',
+    message: 'The link opens, but it holds only text or photos. Photo slideshows cannot be saved as a video.',
+    hint: 'Check the link: paste the address of the post that has the video.',
+    action: 'none',
+  },
+  drm: {
+    code: 'MD-204',
+    icon: 'lock',
+    title: 'This video is copy protected',
+    message: '{service} encrypts this video (DRM). MoliDowloader does not remove copy protection.',
+    hint: 'Use the offline download offered by the service itself, if it has one.',
+    action: 'none',
+  },
+  blocked: {
+    code: 'MD-404',
+    icon: 'cross',
+    title: 'The site refused the request',
+    message:
+      '{service} answered "forbidden": it is blocking automated downloads, your network, or requests without an account.',
+    hint: 'Retry in a moment. If it keeps failing, sign in or update yt-dlp from Info.',
     action: 'retry',
   },
   token: {
@@ -215,12 +250,20 @@ const RULES = [
     test: /members[- ]only|only available to (?:members|subscribers|sponsors)|subscriber[- ]only|is only available to subscribers|paid membership/i,
   },
   {
+    kind: 'cookies',
+    test: /failed to decrypt with dpapi|app-bound encryption|could not (?:copy|find) .*cookies? database|failed to load cookies/i,
+  },
+  {
+    kind: 'drm',
+    test: /\bdrm\b/i,
+  },
+  {
     kind: 'private',
     test: /private video|this video is private|is private|has been made private|access denied.*private/i,
   },
   {
     kind: 'login',
-    test: /sign in|log ?in required|login required|requires? (?:a )?(?:login|sign[- ]?in|account|authentication)|not a bot|confirm you(?:'|’)re not a bot|authentication required|account (?:is )?required|cookies? (?:are )?(?:needed|required)|requested content is not available, rate-limit reached or login required|may require a login|http error 401|unauthorized/i,
+    test: /sign in|log ?in required|login required|requires? (?:a )?(?:login|sign[- ]?in|account|authentication)|not a bot|confirm you(?:'|’)re not a bot|authentication required|account (?:is )?required|cookies? (?:are )?(?:needed|required)|requested content is not available, rate-limit reached or login required|may require a login|requiring login|only works when logged[- ]in|sent an empty media response|--cookies-from-browser|http error 401|unauthorized/i,
   },
   {
     kind: 'geo',
@@ -243,8 +286,16 @@ const RULES = [
     test: /only returned an audio stream|no video to save|audio stream.*no video|file has no video/i,
   },
   {
+    kind: 'novideo',
+    test: /photo or slideshow|no video could be found|there is no video in this|no video in this (?:post|tweet)|there's no video/i,
+  },
+  {
     kind: 'token',
-    test: /token|expired|link may have expired|the player rejected the stream|http error 403|forbidden/i,
+    test: /token (?:has )?expired|expired token|link may have expired|the player rejected the stream/i,
+  },
+  {
+    kind: 'blocked',
+    test: /http error 403|forbidden|cloudflare|refused the public player request|ip address is blocked/i,
   },
   {
     kind: 'rate',
@@ -268,7 +319,7 @@ const RULES = [
   },
   {
     kind: 'network',
-    test: /getaddrinfo|enotfound|econnreset|econnrefused|etimedout|network|connection|timed out|timeout|ssl|certificate|remote end closed|temporary failure|unable to download (?:video|web) data/i,
+    test: /getaddrinfo|failed to resolve|name resolution|transporterror|enotfound|econnreset|econnrefused|etimedout|network|connection|timed out|timeout|ssl|certificate|remote end closed|temporary failure|unable to download (?:video|web) data/i,
   },
   {
     kind: 'format',
@@ -310,6 +361,7 @@ function explain(input, context) {
     action: source.action,
     serviceLabel: service === 'This site' ? '' : service,
     loginUrl: url ? links.loginUrlFor(url) : '',
+    account: (url && sites.siteFor(url) || {}).id || '',
     raw,
   };
 }
