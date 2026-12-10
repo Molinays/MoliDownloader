@@ -34,6 +34,8 @@ const PREF_DEFAULTS = {
   autoRetry: true,
   // Nei tentativi automatici usa i cookie del browser installato.
   cookieFallback: true,
+  // Browser[:profilo] scelto per i cookie (vuoto = tutti, in automatico).
+  cookiesFrom: '',
   // Tiene il titolo della pagina come nome del file (niente id del CDN).
   keepTitle: true,
 };
@@ -81,6 +83,9 @@ function cleanDir(value) {
 function cleanPref(key, value) {
   const fallback = PREF_DEFAULTS[key];
   if (typeof fallback === 'boolean') return typeof value === 'boolean' ? value : fallback;
+  if (typeof fallback === 'string') {
+    return typeof value === 'string' ? value.trim().slice(0, 120) : fallback;
+  }
   const limit = PREF_LIMITS[key] || { min: 1, max: 8 };
   const number = Number.parseInt(value, 10);
   if (!Number.isFinite(number)) return fallback;

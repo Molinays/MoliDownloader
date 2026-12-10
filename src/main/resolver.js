@@ -370,8 +370,16 @@ function mediaCandidates(html, baseUrl) {
     /["']([^"'\s]+?\.(?:m3u8|mp4|webm)(?:\?[^"'\s]*)?)["']/gi,
     /["'](https?:\/\/[^"'\s]+\/playlist\/[^"'\s]+)["']/gi,
     /["'](https?:\/\/[^"'\s]+\/hls\/[^"'\s]+)["']/gi,
+    // Tag video nativi: molti siti non chiedono il file finché il player non
+    // parte, ma lo dichiarano comunque nel markup.
+    /<video[^>]+src=["']([^"']+)["']/gi,
+    /<source[^>]+src=["']([^"']+)["']/gi,
+    // Meta social usati come fallback quando il player è protetto.
+    /<meta[^>]+(?:property|name)=["'](?:og:video(?::secure_url|:url)?|twitter:player:stream|contentURL)["'][^>]+content=["']([^"']+)["']/gi,
+    // Configurazione dei player (JWPlayer, Video.js, Clappr): "file": "...".
+    /["']?file["']?\s*:\s*["']([^"']+)["']/gi,
     // Player che dichiarano il video in JSON (TikTok, Vimeo, embed vari).
-    /(?:playAddr|play_addr|downloadAddr|download_addr|contentUrl|video_url|videoUrl|play_url|hd_src|sd_src)["']?\s*[:=]\s*["']([^"']+)["']/gi,
+    /(?:playAddr|play_addr|downloadAddr|download_addr|contentUrl|video_url|videoUrl|play_url|hd_src|sd_src|stream_url|manifest)["']?\s*[:=]\s*["']([^"']+)["']/gi,
   ];
   for (const pattern of patterns) {
     let match = pattern.exec(normalized);

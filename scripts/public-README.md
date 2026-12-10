@@ -1,44 +1,46 @@
 # MoliDowloader
 
-Applicazione desktop per Windows per scaricare video e audio (YouTube, TikTok, Instagram e oltre 1000 siti supportati da yt-dlp), montarli con un piccolo editor e comprimerli con FFmpeg e accelerazione GPU.
+Windows desktop app to download video and audio (YouTube, TikTok, Instagram and 1000+ sites supported by yt-dlp), edit clips with a small editor, and compress them with FFmpeg and GPU acceleration.
 
-> Questo repository distribuisce **solo i file eseguibili**. Il codice sorgente non è pubblico.
+> This repository distributes **only the executables**. The source code is not public.
 
 ## Download
 
-Vai alla pagina dell'ultima versione:
+Go to the latest release page:
 
 **→ [Download MoliDowloader](https://github.com/Molinays/MoliDownloader/releases/latest)**
 
-| File | Descrizione |
+| File | Description |
 | --- | --- |
-| `MoliDowloader-Setup-<versione>.exe` | Installer consigliato: installa l'app e riceve gli aggiornamenti automatici |
-| `MoliDowloader-<versione>.exe` | Versione portable, nessuna installazione; si aggiorna manualmente |
+| `MoliDowloader-Setup-<version>.exe` | Recommended installer: installs the app and receives automatic updates |
+| `MoliDowloader-<version>.exe` | Portable version, no installation; update it manually |
 
-## Funzioni principali
+## Main features
 
-- Download video fino a 4K e audio in MP3, M4A, Opus, FLAC e WAV, con playlist, sottotitoli, cookie, proxy e SponsorBlock.
-- Editor rapido: trim, colore, rotazione/flip/zoom, velocità, volume e fade, istantanea PNG, anteprima del montaggio, traccia musicale ed export MP4/MKV/M4A.
-- Compressione in stile HandBrake: x264, x265, VP9, AV1 e encoder GPU NVENC, Quick Sync, AMF e VideoToolbox, con merge delle tracce audio, taglio, crop automatico, normalizzazione volume e burn-in dei sottotitoli.
-- Stima dei MB finali aggiornata a ogni parametro e modalità "dimensione target" per far rientrare il video in un peso preciso.
-- Scheda Info con sistema, GPU rilevate, test reali degli encoder e suggerimenti automatici.
-- Aggiornamenti automatici dalla versione installata.
+- Video downloads up to 4K and audio in MP3, M4A, Opus, FLAC and WAV, with playlists, subtitles, cookies, proxy and SponsorBlock.
+- Public TikTok without login, through the official public player and a watermark-free MP4; private content uses cookies.
+- Cookies from Chrome, Edge, Brave, Vivaldi, Chromium, Opera and Firefox, from every profile, with the matching browser User-Agent.
+- Quick editor: trim, color, rotate/flip/zoom, speed, volume and fades, PNG snapshot, timeline preview, music track and MP4/MKV/M4A export.
+- HandBrake-style compression: x264, x265, VP9, AV1 and GPU encoders NVENC, Quick Sync, AMF and VideoToolbox, with audio track merge, trim, auto crop, volume normalization and subtitle burn-in.
+- Final-size estimate updated with every setting and a "target size" mode to fit a video into an exact weight.
+- Info tab with system details, detected GPUs, real encoder tests and automatic suggestions.
+- Automatic updates in the installed version.
 
-## Requisiti
+## Requirements
 
-- Windows 10/11 a 64 bit.
-- Non serve installare FFmpeg, ffprobe o yt-dlp: sono già inclusi nel pacchetto.
+- Windows 10/11 64-bit.
+- No need to install FFmpeg, ffprobe or yt-dlp: they are bundled with the app.
 
-## Aggiornamenti
+## Updates
 
-La versione installata con l'installer controlla le release di questo repository e scarica da sola le nuove versioni. La versione portable non si aggiorna da sola: scarica il nuovo file da questa pagina.
+The installer version checks this repository's releases and downloads new versions by itself. The portable version does not update itself: download the new file from this page.
 
-## Note
+## Notes
 
-- Scarica l'app solo da questa pagina ufficiale.
-- Usa il programma per contenuti di cui hai i diritti o che la piattaforma consente di scaricare.
-- Gli installer non sono firmati con un certificato commerciale: Windows SmartScreen può mostrare un avviso al primo avvio.
+- Download the app only from this official page.
+- Use the program for content you own the rights to or that the platform allows you to download.
+- The installers are not signed with a commercial certificate: Windows SmartScreen may show a warning on first launch.
 
 ---
 
-Copyright © 2026 **Molinays**. Distribuito con licenza [MIT](https://github.com/Molinays/MoliDownloader/releases/latest).
+Copyright © 2026 **Molinays**. Distributed under the [MIT](https://github.com/Molinays/MoliDownloader/releases/latest) license.

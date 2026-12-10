@@ -60,9 +60,14 @@ function fileStamp(file) {
   }
 }
 
+/** Chiave per percorso: lo stesso tool puo` stare in userData e in resources. */
+function versionKey(id, file) {
+  return `${id}@${file}`;
+}
+
 function cachedVersion(file, id) {
   if (!file) return null;
-  const entry = readVersionCache()[id];
+  const entry = readVersionCache()[versionKey(id, file)];
   if (!entry || entry.path !== file) return null;
   if (entry.stamp !== fileStamp(file)) return null;
   return entry.version || null;
@@ -70,8 +75,20 @@ function cachedVersion(file, id) {
 
 function rememberVersion(id, file, version) {
   if (!id || !file || !version) return;
-  readVersionCache()[id] = { path: file, stamp: fileStamp(file), version };
+  readVersionCache()[versionKey(id, file)] = { path: file, stamp: fileStamp(file), version };
   writeVersionCache();
+}
+
+/** Confronta "2026.11.23" con "2026.10.26": positivo se il primo e` piu` recente. */
+function compareVersions(a, b) {
+  const left = String(a || '').split(/[^0-9]+/).filter(Boolean).map(Number);
+  const right = String(b || '').split(/[^0-9]+/).filter(Boolean).map(Number);
+  const length = Math.max(left.length, right.length);
+  for (let index = 0; index < length; index += 1) {
+    const diff = (left[index] || 0) - (right[index] || 0);
+    if (diff) return diff;
+  }
+  return 0;
 }
 
 function projectRoot() {
@@ -170,25 +187,35 @@ function ytdlpCandidates() {
 }
 
 function resolveYtDlp(probe = true) {
-  let firstExisting = null;
-  for (const candidate of ytdlpCandidates()) {
-    if (!isFile(candidate)) continue;
-    if (!firstExisting) firstExisting = { path: candidate, version: cachedVersion(candidate, 'ytdlp'), source: 'bundled' };
-    if (!probe) continue;
-    const version = probeVersion(candidate, ['--version'], 'ytdlp');
-    if (version) return { path: candidate, version, source: 'bundled' };
+  const candidates = ytdlpCandidates().filter(isFile);
+  if (!candidates.length) {
+    return { path: null, version: null, source: null };
   }
 
-  if (probe) {
-    const system = which(isWin ? 'yt-dlp.exe' : 'yt-dlp') || which('yt-dlp');
-    if (system) {
-      const version = probeVersion(system, ['--version'], 'ytdlp');
-      if (version) return { path: system, version, source: 'system' };
+  if (!probe) {
+    const first = candidates[0];
+    return { path: first, version: cachedVersion(first, 'ytdlp'), source: 'bundled' };
+  }
+
+  // Il binario aggiornato puo` essere in userData (Update yt-dlp) oppure
+  // incluso nell'app: vince la versione piu` recente, non il primo percorso.
+  let best = null;
+  for (const candidate of candidates) {
+    const version = probeVersion(candidate, ['--version'], 'ytdlp');
+    if (!version) continue;
+    if (!best || compareVersions(version, best.version) > 0) {
+      best = { path: candidate, version, source: 'bundled' };
     }
   }
+  if (best) return best;
 
-  if (!probe && firstExisting) return firstExisting;
-  return { path: null, version: null, source: null };
+  const system = which(isWin ? 'yt-dlp.exe' : 'yt-dlp') || which('yt-dlp');
+  if (system) {
+    const version = probeVersion(system, ['--version'], 'ytdlp');
+    if (version) return { path: system, version, source: 'system' };
+  }
+
+  return { path: candidates[0], version: cachedVersion(candidates[0], 'ytdlp'), source: 'bundled' };
 }
 
 function ffmpegCandidates() {
@@ -302,6 +329,21 @@ async function probeInBackground() {
       rememberVersion(id, item.path, version);
     }
   }
+
+  // Anche la UI deve vedere il binario che verra` davvero usato: tra quello
+  // aggiornato in userData e quello incluso nell'app vince il piu` recente.
+  let best = binaries.ytdlp && binaries.ytdlp.path ? binaries.ytdlp : null;
+  for (const candidate of ytdlpCandidates().filter(isFile)) {
+    const known = cachedVersion(candidate, 'ytdlp');
+    const version = known || (await probeVersionAsync(candidate, ['--version']));
+    if (!version) continue;
+    if (!known) rememberVersion('ytdlp', candidate, version);
+    if (!best || !best.version || compareVersions(version, best.version) > 0) {
+      best = { path: candidate, version, source: 'bundled' };
+    }
+  }
+  if (best) binaries.ytdlp = best;
+
   cache = binaries;
   return binaries;
 }

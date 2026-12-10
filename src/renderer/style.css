@@ -1,4 +1,4 @@
-﻿/* =========================================
+/* =========================================
    RESET E VARIABILI (TEMA MINIMALE)
    ========================================= */
 *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
@@ -2892,4 +2892,125 @@ body.ez-mode .right {
 @media (min-width: 1500px) {
   .left { padding-left: 48px; padding-right: 48px; }
   .left > * { max-width: 1020px; margin-left: auto; margin-right: auto; }
+}
+/* Pulsante incolla rapido in Easy mode */
+.ez-paste-btn {
+  font-size: 11px;
+  padding: 3px 8px;
+  border-radius: 4px;
+  cursor: pointer;
+  background: var(--card);
+  border: 1px solid var(--card-border);
+  color: var(--accent);
+  transition: all .15s ease;
+}
+.ez-paste-btn:hover {
+  background: var(--bg3);
+  border-color: var(--accent);
+}
+
+
+/* =========================================
+   INTERACTIVE TUTORIAL TOUR & PASTE BUTTON
+   ========================================= */
+.ez-paste-btn {
+  font-size: 11px;
+  font-weight: 500;
+  padding: 4px 10px;
+  border-radius: 4px;
+  cursor: pointer;
+  background: var(--card);
+  border: 1px solid var(--card-border-hover);
+  color: var(--accent);
+  transition: all .15s ease;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.ez-paste-btn:hover {
+  background: var(--bg3);
+  border-color: var(--accent);
+  color: #fff;
+}
+.tour-toggle-btn {
+  margin-right: 6px;
+  background: rgba(91, 141, 239, .12);
+  border-color: rgba(91, 141, 239, .35);
+  color: var(--blue);
+}
+.tour-toggle-btn:hover {
+  background: rgba(91, 141, 239, .22);
+  border-color: var(--blue);
+  color: #fff;
+}
+.tour-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 9990;
+  background: rgba(0, 0, 0, .68);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity .25s ease, visibility .25s ease;
+  pointer-events: auto;
+}
+.tour-overlay.visible {
+  opacity: 1;
+  visibility: visible;
+}
+.tour-spotlight {
+  position: absolute;
+  border-radius: 8px;
+  box-shadow: 0 0 0 9999px rgba(0, 0, 0, .68), 0 0 24px rgba(91, 141, 239, .6);
+  border: 2px solid var(--accent);
+  pointer-events: none;
+  transition: all .25s cubic-bezier(.2, .8, .2, 1);
+  z-index: 9991;
+}
+.tour-card {
+  position: absolute;
+  width: 320px;
+  background: var(--card);
+  border: 1px solid var(--card-border-hover);
+  box-shadow: 0 16px 40px rgba(0, 0, 0, .8), 0 0 0 1px rgba(91, 141, 239, .2);
+  border-radius: 10px;
+  padding: 16px;
+  z-index: 9992;
+  transition: top .25s ease, left .25s ease;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.tour-card-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.tour-step-badge {
+  font: 700 10px var(--mono);
+  letter-spacing: .08em;
+  text-transform: uppercase;
+  color: var(--accent);
+  background: rgba(91, 141, 239, .12);
+  padding: 2px 7px;
+  border-radius: 4px;
+}
+.tour-card-title {
+  font: 600 15px var(--sans);
+  color: var(--ink);
+  letter-spacing: -.01em;
+}
+.tour-card-desc {
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--text2);
+}
+.tour-card-footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 4px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
 }

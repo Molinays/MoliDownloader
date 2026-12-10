@@ -16,7 +16,12 @@ const {
 
 const binaries = require('./binaries');
 const downloader = require('./downloader');
+const browsers = require('./browsers');
 const settings = require('./settings');
+
+// Instant startup optimizations
+app.commandLine.appendSwitch('disable-renderer-backgrounding');
+app.commandLine.appendSwitch('disable-background-timer-throttling');
 
 // Editor, compressore e aggiornamento pesano all'avvio e non servono per il
 // primo paint: si caricano la prima volta che una funzione li usa davvero.
@@ -74,9 +79,9 @@ function createWindow() {
     height,
     minWidth: Math.min(640, width),
     minHeight: Math.min(480, height),
-    backgroundColor: '#080808',
+    backgroundColor: '#0b0c0e',
     autoHideMenuBar: true,
-    show: false,
+    show: true,
     title: 'MoliDowloader',
     ...(fs.existsSync(iconPath) ? { icon: iconPath } : {}),
     webPreferences: {
@@ -90,7 +95,7 @@ function createWindow() {
 
   Menu.setApplicationMenu(null);
 
-  mainWindow.once('ready-to-show', () => mainWindow.show());
+  // Window is shown instantly on double-click
   mainWindow.webContents.once('did-finish-load', () => {
     if (binariesProbed) return;
     binariesProbed = true;
@@ -164,6 +169,7 @@ function registerIpc() {
       settings: saved,
       folders: settings.defaults(),
       appVersion: app.getVersion(),
+      isPortable: updater().isPortable(),
       platform: process.platform,
       userBinDir: tools.userBinDir,
       binaries: {
@@ -175,6 +181,9 @@ function registerIpc() {
   });
 
   ipcMain.handle('settings:get', () => settings.get());
+
+  // Browser e profili installati: la UI mostra quelli veri, non una lista fissa.
+  ipcMain.handle('browsers:list', () => browsers.listForUi());
 
   ipcMain.handle('settings:set', (_event, patch) => {
     const saved = settings.set(patch);

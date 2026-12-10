@@ -9,8 +9,10 @@ const { pathToFileURL } = require('url');
 const { spawn, execFile } = require('child_process');
 const { EventEmitter } = require('events');
 const binaries = require('./binaries');
+const browsers = require('./browsers');
 const resolver = require('./resolver');
 const spotify = require('./spotify');
+const tiktok = require('./tiktok');
 const twitch = require('./twitch');
 const links = require('../shared/links');
 const errors = require('../shared/errors');
@@ -34,25 +36,65 @@ function maxActive() {
 
 /** Browser installati di cui yt-dlp può leggere i cookie. */
 function installedBrowsers() {
-  const local = process.env.LOCALAPPDATA || '';
-  const roaming = process.env.APPDATA || '';
-  const home = require('os').homedir();
-  const candidates = binaries.isWin
-    ? [
-        ['chrome', path.join(local, 'Google', 'Chrome', 'User Data')],
-        ['edge', path.join(local, 'Microsoft', 'Edge', 'User Data')],
-        ['firefox', path.join(roaming, 'Mozilla', 'Firefox', 'Profiles')],
-        ['brave', path.join(local, 'BraveSoftware', 'Brave-Browser', 'User Data')],
-        ['opera', path.join(roaming, 'Opera Software', 'Opera Stable')],
-      ]
-    : [
-        ['chrome', path.join(home, '.config', 'google-chrome')],
-        ['edge', path.join(home, '.config', 'microsoft-edge')],
-        ['firefox', path.join(home, '.mozilla', 'firefox')],
-        ['brave', path.join(home, '.config', 'BraveSoftware', 'Brave-Browser')],
-        ['chromium', path.join(home, '.config', 'chromium')],
-      ];
-  return candidates.filter(([, dir]) => dir && fs.existsSync(dir)).map(([name]) => name);
+  return browsers.detect().map((browser) => browser.id);
+}
+
+const BROWSER_NAMES = {
+  chrome: 'Chrome',
+  edge: 'Edge',
+  brave: 'Brave',
+  vivaldi: 'Vivaldi',
+  chromium: 'Chromium',
+  opera: 'Opera',
+  firefox: 'Firefox',
+};
+
+/** Host normalizzato, senza www. */
+function hostOf(rawUrl) {
+  try {
+    return new URL(rawUrl).hostname.toLowerCase().replace(/^www\./, '');
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * Siti che rispondono "login required" senza una sessione: per questi i
+ * cookie vanno provati prima del tentativo anonimo, non dopo.
+ */
+const GATED_HOSTS = [
+  'tiktok.com',
+  'instagram.com',
+  'facebook.com',
+  'x.com',
+  'twitter.com',
+  'reddit.com',
+  'threads.net',
+  'vk.com',
+  'bilibili.com',
+  'weibo.com',
+  'twitch.tv',
+  'youtube.com',
+  'youtu.be',
+];
+
+function isLoginGated(rawUrl) {
+  const host = hostOf(rawUrl);
+  if (!host) return false;
+  return GATED_HOSTS.some((domain) => host === domain || host.endsWith(`.${domain}`));
+}
+
+/**
+ * Siti che senza sessione non servono proprio nulla: qui i cookie del browser
+ * vengono prima del tentativo anonimo, per non perdere un giro a vuoto.
+ * YouTube resta fuori: funziona anche senza account.
+ */
+const COOKIE_FIRST_HOSTS = ['tiktok.com', 'instagram.com', 'facebook.com', 'threads.net', 'x.com', 'twitter.com'];
+
+function prefersCookiesFirst(rawUrl) {
+  const host = hostOf(rawUrl);
+  if (!host) return false;
+  return COOKIE_FIRST_HOSTS.some((domain) => host === domain || host.endsWith(`.${domain}`));
 }
 
 function newId() {
@@ -110,6 +152,21 @@ function addLog(job, line) {
   if (!line) return;
   job.log.push(line);
   if (job.log.length > 500) job.log.splice(0, job.log.length - 500);
+}
+
+/** Percorso dal print di yt-dlp: JSON (nuovo) o testo semplice (vecchie versioni). */
+function fileFromLine(line) {
+  const raw = String(line || '').replace(/^FILE\|/, '').trim();
+  if (!raw) return '';
+  if (raw.startsWith('"')) {
+    try {
+      const parsed = JSON.parse(raw);
+      if (typeof parsed === 'string') return parsed;
+    } catch {
+      /* non era JSON: resta il testo */
+    }
+  }
+  return raw.replace(/^["']|["']$/g, '');
 }
 
 function addFile(job, filePath) {
@@ -226,7 +283,7 @@ function handleLine(job, rawLine) {
   }
 
   if (line.startsWith('FILE|')) {
-    addFile(job, line.slice(5));
+    addFile(job, fileFromLine(line));
     emit(job, true);
     return;
   }
@@ -308,7 +365,9 @@ function buildArgs(url, settings, ytdlpPath, ffmpegDir, jsRuntime, extra = {}) {
     '--print',
     'before_dl:TITLE|%(title)s',
     '--print',
-    'after_move:FILE|%(filepath)s',
+    // )j = stringa JSON: su Windows la console altrimenti perde emoji e
+    // caratteri accentati nel percorso, e il file non viene registrato.
+    'after_move:FILE|%(filepath)j',
     '--no-mtime',
     '--trim-filenames',
     '90',
@@ -340,7 +399,8 @@ function buildArgs(url, settings, ytdlpPath, ffmpegDir, jsRuntime, extra = {}) {
   }
 
   const headers = extra.headers || {};
-  const userAgent = headers['user-agent'] || resolver.UA;
+  // Lo UA della strategia (cookie del browser) vince su quello generico.
+  const userAgent = extra.userAgent || headers['user-agent'] || resolver.UA;
   args.push('--user-agent', userAgent);
   if (headers.referer) args.push('--add-header', `Referer:${headers.referer}`);
   if (headers.origin) args.push('--add-header', `Origin:${headers.origin}`);
@@ -399,8 +459,13 @@ function buildArgs(url, settings, ytdlpPath, ffmpegDir, jsRuntime, extra = {}) {
     args.push('--sponsorblock-remove', 'sponsor,intro,outro,selfpromo,interaction');
   }
   if ((settings.rate_limit || '').trim()) args.push('-r', settings.rate_limit.trim());
-  if ((settings.cookies_from || '').trim()) args.push('--cookies-from-browser', settings.cookies_from.trim());
+  // Un solo --cookies-from-browser per tentativo: vince quello della strategia.
+  // noCookies serve ai link diretti (TikTok): li` i cookie non servono e un
+  // browser aperto farebbe fallire il download.
   if (extra.cookies) args.push('--cookies-from-browser', extra.cookies);
+  else if (!extra.noCookies && (settings.cookies_from || '').trim()) {
+    args.push('--cookies-from-browser', settings.cookies_from.trim());
+  }
   if ((settings.proxy || '').trim()) args.push('--proxy', settings.proxy.trim());
   if (settings.geo_bypass) args.push('--geo-bypass');
 
@@ -608,60 +673,112 @@ async function runJob(job) {
     let targetUrl = job.target || job.url;
     // I brani Spotify hanno gia` un titolo pulito: va usato anche come nome file.
     let extra = job.lockedTitle && job.title ? { title: job.title } : {};
-    let resolvedOnce = false;
 
     if (resolver.isSupported(job.url)) {
       addLog(job, `[app] Resolving ${new URL(job.url).hostname} link`);
       const resolved = await resolveLink(job);
       targetUrl = resolved.url;
       extra = { title: resolved.title, headers: resolved.headers };
-      resolvedOnce = true;
     }
 
-    // Se il download fallisce, l'app riprova da sola con altre impostazioni:
-    // prima i cookie del browser (TikTok, Instagram, siti con accesso),
-    // poi la ricerca del vero flusso dentro la pagina (player nascosti).
-    const strategies = [{ label: 'selected settings', cookies: '' }];
+    // Se il download fallisce, l'app riprova da sola con altre impostazioni.
+    // Ogni browser con ogni profilo è una strategia: TikTok e gli altri siti
+    // con accesso rispondono solo alla sessione giusta, e il login può essere
+    // in un profilo diverso da quello predefinito.
     const automatic = settings.auto_retry !== false;
+    const canCookies = settings.cookie_fallback !== false;
     const twitchVod = twitch.videoId(job.url);
-    const isTikTok = (() => {
-      try {
-        const host = new URL(job.url).hostname.toLowerCase();
-        return host === 'tiktok.com' || host.endsWith('.tiktok.com');
-      } catch {
-        return false;
-      }
-    })();
-    if (automatic) {
-      // TikTok: il player pubblico dà un solo mp4 con il titolo giusto, mentre
-      // yt-dlp sui link embed produce file doppi e nomi generici.
-      if (isTikTok) {
-        strategies.unshift({ label: 'TikTok player', resolve: true });
-        resolvedOnce = true;
-      }
-      // Twitch: per alcune VOD il manifest dichiara la sola traccia audio. La
-      // rendition chunked dello stesso CDN contiene video e audio: la passiamo
-      // direttamente a yt-dlp prima di ogni altro tentativo.
-      if (twitchVod && settings.format !== 'audio') {
-        strategies.unshift({ label: 'Twitch full video stream', twitch: true });
-      }
-      const cookieSources = settings.cookie_fallback === false ? [] : installedBrowsers();
-      const chosen = String(settings.cookies_from || '').trim();
-      for (const browser of cookieSources) {
-        if (browser === chosen) continue;
-        strategies.push({ label: `cookies from ${browser}`, cookies: browser });
-        if (strategies.filter((strategy) => strategy.cookies).length >= 2) break;
-      }
-      if (!resolvedOnce) strategies.push({ label: 'searching for the stream in the page', resolve: true });
+    const isTikTok = tiktok.isTikTok(job.url);
+    const gated = isLoginGated(job.url);
+    const chosen = String(settings.cookies_from || '').trim();
+    // Rilegge i profili a ogni job: se un browser e` stato chiuso nel frattempo
+    // il suo database torna leggibile e va provato nell'ordine giusto.
+    const allCookies = canCookies ? browsers.cookieSources(true) : [];
+    const chosenUa = chosen ? browsers.userAgentFor(chosen) : null;
+    const cookieStrategies = allCookies
+      .filter((source) => source.value !== chosen)
+      .map((source) => ({ label: `cookies from ${source.label}`, cookies: source.value, ua: source.ua }));
+
+    if (automatic && allCookies.length) {
+      const names = allCookies.slice(0, 8).map((source) => source.label).join(', ');
+      addLog(job, `[app] Cookie sources: ${names}${allCookies.length > 8 ? `, +${allCookies.length - 8}` : ''}`);
     }
+    // Un browser aperto tiene il suo database cookie in uso esclusivo: yt-dlp
+    // non puo` copiarlo. Quei profili restano in coda, dopo i leggibili.
+    const openSources = allCookies.filter((source) => source.locked);
+    if (openSources.length) {
+      addLog(
+        job,
+        `[app] Browser open, cookie store locked (tried last): ${openSources.map((source) => source.label).join(', ')}`,
+      );
+    }
+
+    const strategies = [];
+
+    // Twitch: per alcune VOD il manifest dichiara la sola traccia audio. La
+    // rendition chunked dello stesso CDN contiene video e audio: la passiamo
+    // direttamente a yt-dlp prima di ogni altro tentativo.
+    if (twitchVod && settings.format !== 'audio') {
+      strategies.push({ label: 'Twitch full video stream', twitch: true });
+    }
+
+    // Primo tentativo: le impostazioni scelte (cookie compresi se selezionati).
+    const baseStrategy = {
+      label: chosen ? `cookies from ${chosen}` : 'selected settings',
+      cookies: chosen,
+      ua: chosenUa,
+    };
+
+    // La pagina TikTok normale chiede il login anche per i video pubblici,
+    // ma l'endpoint del player ufficiale dichiara gli mp4 senza sessione:
+    // per un video pubblico e` la via piu` rapida. I cookie restano subito
+    // dopo, per i contenuti privati o riservati a un account.
+    const tiktokApi = automatic && isTikTok ? { label: 'TikTok public player', tiktok: true } : null;
+
+    // Login obbligatorio: prima la sessione di ogni browser e profilo.
+    const cookiesFirst =
+      prefersCookiesFirst(job.url) && automatic && canCookies && !chosen && cookieStrategies.length > 0;
+    if (cookiesFirst) {
+      if (tiktokApi) strategies.push(tiktokApi);
+      strategies.push(...cookieStrategies, baseStrategy);
+    } else {
+      strategies.push(baseStrategy);
+      if (tiktokApi) strategies.push(tiktokApi);
+      if (automatic && canCookies) strategies.push(...cookieStrategies);
+    }
+
+    if (automatic && isTikTok) {
+      // Se l'API del player non basta, il player embed nel browser interno
+      // puo` comunque restituire l'mp4; poi un UA desktop diverso.
+      strategies.push({ label: 'TikTok player', resolve: true });
+      strategies.push({ label: 'TikTok desktop user-agent', ua: browsers.userAgent('chrome', 0) });
+    }
+
+    if (automatic && chosen) {
+      strategies.push({ label: 'selected settings without cookies', cookies: '', noCookies: true });
+    }
+
+    if (automatic && !isTikTok) {
+      strategies.push({ label: 'searching for the stream in the page', resolve: true });
+    }
+
 
     let failure = '';
     // Il primo errore di yt-dlp e` il piu` preciso: i tentativi successivi
     // (cookie, ricerca del flusso) aggiungono messaggi generici del resolver.
     let firstFailure = '';
+    // app-bound encryption vale per il singolo profilo: se uno non si apre,
+    // gli altri dello stesso browser vanno provati lo stesso.
+    const lockedProfiles = new Set();
+    const busyBrowsers = new Set();
     for (let index = 0; index < strategies.length; index += 1) {
       if (job.cancelled) break;
       const strategy = strategies[index];
+      const cookieSource = String(strategy.cookies || '');
+      if (cookieSource && lockedProfiles.has(cookieSource)) {
+        addLog(job, `[app] Skipping ${strategy.label}: this profile is not readable`);
+        continue;
+      }
       let attemptUrl = targetUrl;
       let attemptExtra = { ...extra };
 
@@ -674,6 +791,7 @@ async function runJob(job) {
         emit(job, true);
       }
       if (strategy.cookies) attemptExtra = { ...attemptExtra, cookies: strategy.cookies };
+      if (strategy.ua) attemptExtra = { ...attemptExtra, userAgent: strategy.ua };
 
       if (strategy.twitch) {
         try {
@@ -693,6 +811,29 @@ async function runJob(job) {
         } catch (error) {
           failure = error && error.message ? error.message : String(error);
           addLog(job, `[twitch] ${failure}`);
+          continue;
+        }
+      }
+
+      if (strategy.tiktok) {
+        try {
+          const found = await tiktok.resolve(job.url, (line) => addLog(job, `[tiktok] ${line}`));
+          attemptUrl = found.url;
+          attemptExtra = {
+            ...attemptExtra,
+            title: found.title || attemptExtra.title,
+            headers: { ...(attemptExtra.headers || {}), ...(found.headers || {}) },
+            // Link CDN diretto: nessun cookie, altrimenti un browser aperto
+            // bloccherebbe il download con il suo database in uso.
+            noCookies: true,
+          };
+          if (found.title) job.title = found.title;
+          job.resolvedFrom = job.url;
+          addLog(job, '[app] TikTok mp4 found through the public player (no login needed).');
+          emit(job, true);
+        } catch (error) {
+          failure = error && error.message ? error.message : String(error);
+          addLog(job, `[tiktok] ${failure}`);
           continue;
         }
       }
@@ -754,8 +895,7 @@ async function runJob(job) {
       if (code === 0) {
         if (!job.files.length) {
           for (const line of job.log) {
-            const file = line.match(/FILE\|(.+)$/);
-            if (file) addFile(job, file[1]);
+            if (line.startsWith('FILE|')) addFile(job, fileFromLine(line));
           }
         }
 
@@ -798,7 +938,25 @@ async function runJob(job) {
       }
 
       failure = errorFromLog(job, logStart) || `yt-dlp exited with code ${code}`;
-      if (!firstFailure) firstFailure = failure;
+      // Un errore del browser (cookie cifrati o database in uso) non deve
+      // oscurare il vero motivo del fallimento, tipo il login richiesto.
+      const cookieStoreError = /Failed to decrypt with DPAPI|app-bound encryption|could not copy .*cookie database|could not find .*cookies database/i.test(
+        failure,
+      );
+      if (!firstFailure || (!cookieStoreError && /DPAPI|cookie database/i.test(firstFailure))) {
+        firstFailure = failure;
+      }
+      if (cookieSource) {
+        if (/Failed to decrypt with DPAPI|app-bound encryption/i.test(failure)) {
+          lockedProfiles.add(cookieSource);
+          addLog(job, `[app] ${strategy.label}: profile protected by app-bound encryption, trying the next one.`);
+        } else if (/could not copy .*cookie database|resource busy|permission denied/i.test(failure)) {
+          busyBrowsers.add(cookieSource.split(':')[0]);
+          addLog(job, `[app] ${strategy.label}: the browser is open and locks its cookie database.`);
+        } else if (/could not find .*cookies database/i.test(failure)) {
+          lockedProfiles.add(cookieSource);
+        }
+      }
       addLog(job, `[app] Attempt failed: ${failure}`);
     }
 
@@ -814,6 +972,26 @@ async function runJob(job) {
       }
       job.error = message;
       job.errorInfo = errors.explain(message, { url: job.url, title: job.title });
+      if (isTikTok) {
+        addLog(
+          job,
+          '[app] TikTok refused the video: the link may be private or expired. Sign in with Chrome, Brave, Edge or Firefox and Retry to use that session.',
+        );
+      } else if (gated) {
+        addLog(
+          job,
+          '[app] This site serves the video to a signed-in session: sign in with Chrome, Brave, Edge or Firefox (the app reads every browser and profile), then Retry.',
+        );
+      }
+      if (busyBrowsers.size) {
+        const names = [...busyBrowsers].map((id) => BROWSER_NAMES[id] || id).join(', ');
+        message += ` ${names} was open, so its cookie database was locked: close it and Retry to use that session.`;
+      }
+      if (lockedProfiles.size) {
+        message +=
+          ' Some browser profiles are protected by app-bound encryption; the app already used the other profiles and browsers.';
+      }
+      if (busyBrowsers.size || lockedProfiles.size) job.error = message;
     }
   } catch (error) {
     job.status = job.cancelled ? 'cancelled' : 'error';

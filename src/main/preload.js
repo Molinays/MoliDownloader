@@ -28,6 +28,7 @@ contextBridge.exposeInMainWorld('moli', {
   defaults: () => ipcRenderer.invoke('app:defaults'),
   settingsGet: () => ipcRenderer.invoke('settings:get'),
   settingsSet: (patch) => ipcRenderer.invoke('settings:set', patch),
+  browsersList: () => ipcRenderer.invoke('browsers:list'),
   pickFolder: (current) => ipcRenderer.invoke('dialog:pickFolder', current),
   pickMedia: () => ipcRenderer.invoke('dialog:pickMedia'),
   pickAudio: () => ipcRenderer.invoke('dialog:pickAudio'),

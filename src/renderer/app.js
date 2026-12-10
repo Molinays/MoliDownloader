@@ -455,6 +455,7 @@ async function init() {
   try {
     const defaults = await api.defaults();
     state.defaults = defaults;
+    state.isPortable = Boolean(defaults && defaults.isPortable);
     state.folderDefaults = defaults.folders || {};
     state.settings = {
       downloadsDir: '',
@@ -468,6 +469,7 @@ async function init() {
     state.downloadsDir = state.settings.downloadsDir || defaults.outputDir || '';
     syncFolderInputs();
     syncDownloadPrefs();
+    hydrateCookieBrowsers();
     renderDirs();
     renderEngineInfo(defaults);
     renderEzPanel();
@@ -497,6 +499,7 @@ async function init() {
   setTimeout(() => {
     createParticles();
     loadCompressCatalog();
+    startTour(false);
   }, 900);
 }
 
@@ -536,6 +539,38 @@ function bindEvents() {
   $('dlBtn').addEventListener('click', () => startDownload('advanced'));
   $('modeToggle').addEventListener('click', toggleMode);
   $('ezDownloadBtn').addEventListener('click', () => startDownload('ez'));
+
+  
+  const btnTour = $('btnStartTour');
+  if (btnTour) btnTour.addEventListener('click', () => startTour(true));
+  const btnNext = $('btnTourNext');
+  if (btnNext) btnNext.addEventListener('click', nextTourStep);
+  const btnPrev = $('btnTourPrev');
+  if (btnPrev) btnPrev.addEventListener('click', prevTourStep);
+  const btnSkip = $('btnTourSkip');
+  if (btnSkip) btnSkip.addEventListener('click', finishTour);
+  const tourOverlay = $('tourOverlay');
+  if (tourOverlay) {
+    tourOverlay.addEventListener('click', (event) => {
+      if (event.target === tourOverlay) finishTour();
+    });
+  }
+
+  const ezPaste = $('ezPasteBtn');
+  if (ezPaste) {
+    ezPaste.addEventListener('click', async () => {
+      try {
+        const text = await navigator.clipboard.readText();
+        if (text && text.trim()) {
+          $('ezUrl').value = text.trim();
+          onLinkInput('ezUrl');
+          toast('Link pasted from clipboard');
+        }
+      } catch {
+        $('ezUrl').focus();
+      }
+    });
+  }
 
   // Un solo testo condiviso: incollare in Easy lo mostra anche in Advanced.
   for (const id of ['ezUrl', 'urlInput']) {
@@ -598,6 +633,17 @@ function bindEvents() {
   $('maxParallel').addEventListener('change', persistDownloadPrefs);
   $('autoRetry').addEventListener('change', persistDownloadPrefs);
   $('cookieFallback').addEventListener('change', persistDownloadPrefs);
+  if ($('cookiesFrom')) {
+    $('cookiesFrom').addEventListener('change', () => {
+      const value = $('cookiesFrom').value;
+      api
+        .settingsSet({ cookiesFrom: value })
+        .then((saved) => {
+          state.settings = { ...state.settings, ...(saved || {}) };
+        })
+        .catch(() => {});
+    });
+  }
 
   $('jobsList').addEventListener('click', onJobsClick);
   $('btnCloseLog').addEventListener('click', closeLog);
@@ -842,7 +888,7 @@ function bindEvents() {
     }
     // Riordino di una clip o drag interno: nessun avviso.
     if (dragClipId || !external) return;
-    toast('Unsupported dropped file: use "+ Clip" or choose the file manually', 'err');
+    toast('Unsupported file: use "+ Clip" or choose it manually', 'err');
   });
 }
 
@@ -957,7 +1003,7 @@ function applyMode(mode, options = {}) {
   const toggle = $('modeToggle');
   if (toggle) {
     toggle.textContent = easy ? 'Advanced mode' : 'Easy mode';
-    toggle.title = easy ? 'Show every setting' : 'Switch to the simple screen';
+    toggle.title = easy ? 'Show all advanced settings' : 'Switch to the simple screen';
   }
   if (easy && state.view !== 'download') switchView('download');
   if (!options.silent) {
@@ -1117,6 +1163,44 @@ async function resetFolder(which) {
   const key = FOLDER_TARGETS[which];
   if (!key) return;
   if (await saveFolder(key, '')) toast('Default folder restored');
+}
+
+/** Riempe "Cookie da browser" con i browser e i profili realmente installati. */
+async function hydrateCookieBrowsers() {
+  const select = $('cookiesFrom');
+  if (!select || !api || typeof api.browsersList !== 'function') return;
+
+  let found = [];
+  try {
+    found = (await api.browsersList()) || [];
+  } catch {
+    found = [];
+  }
+
+  const current = String(state.settings.cookiesFrom || select.value || '').trim();
+  select.textContent = '';
+
+  const auto = document.createElement('option');
+  auto.value = '';
+  auto.textContent = 'All browsers (automatic)';
+  select.appendChild(auto);
+
+  for (const browser of found) {
+    for (const profile of browser.profiles || []) {
+      const option = document.createElement('option');
+      option.value = profile.value;
+      option.textContent = `${browser.label} · ${profile.label}`;
+      select.appendChild(option);
+    }
+  }
+
+  if (current && ![...select.options].some((option) => option.value === current)) {
+    const option = document.createElement('option');
+    option.value = current;
+    option.textContent = current;
+    select.appendChild(option);
+  }
+  select.value = current || '';
 }
 
 function syncDownloadPrefs() {
@@ -1827,7 +1911,7 @@ async function addPathsToEditor(paths) {
   if (added) recordSnapshot(before);
   renderEditor();
   if (added && selectedClip()) loadPreview();
-  if (added) toast(`${added} clip aggiunte all'editor`);
+  if (added) toast(`${added} clips added to timeline`);
 }
 
 const COLOR_DEFAULTS = {
@@ -2315,7 +2399,7 @@ function onVideoTime() {
     if (state.previewIndex >= state.clips.length) {
       stopPreview(false);
       $('edSelection').textContent = 'End of timeline';
-      toast('Anteprima completata');
+      toast('Preview completed');
       return;
     }
     startSequenceClip();
@@ -2881,7 +2965,7 @@ async function startExport() {
       $('exportBar').style.width = '100%';
       $('exportStatus').textContent = `Exported: ${result.name} (${fmtBytes(result.size)})`;
       $('exportResult').hidden = false;
-      toast('Timeline exported');
+      toast('Timeline exported successfully');
     }
   } catch (error) {
     const message = errorMessage(error);
@@ -2958,13 +3042,15 @@ const COMPRESS_PRESETS = {
   max: {
     container: 'mp4',
     software: 'libx265',
-    hardwareCodec: ['av1', 'hevc', 'h264'],
-    quality: 30,
-    speed: 'slow',
+    hardwareCodec: ['hevc', 'av1', 'h264'],
+    // CRF 28 con preset slower riduce molto di più del CQ degli encoder
+    // hardware; l'audio a 128k resta pieno e ascoltabile.
+    quality: 28,
+    speed: 'slower',
     resolution: '1080p',
     audioTracks: 'first',
     audioCodec: 'aac',
-    audioBitrate: 96,
+    audioBitrate: 128,
     subtitleTracks: 'all',
   },
   balanced: {
@@ -4150,9 +4236,9 @@ async function loadCompressSource(filePath) {
     applyCompressPreset('balanced');
     prefillCompressOutput();
     updateCompressSummary();
-    toast(`Video caricato: ${source.name}`);
+    toast(`Video loaded: ${source.name}`);
   } catch (error) {
-    toast(`Apertura video: ${errorMessage(error)}`, 'err');
+    toast(`Open video: ${errorMessage(error)}`, 'err');
   }
 }
 
@@ -4494,7 +4580,7 @@ function showCompressResult(result) {
   text.textContent = details.join('\n');
   text.hidden = false;
   $('compressResult').hidden = false;
-  toast(`Video compresso · ${fmtBytes(result.size)}`);
+  toast(`Video compressed · ${fmtBytes(result.size)}`);
 }
 
 async function cancelCompress() {
@@ -4549,7 +4635,7 @@ async function detectCompressCrop() {
   }
   const button = $('btnDetectCrop');
   if (button) button.disabled = true;
-  toast('Analyzing black bars...');
+  toast('Detecting black bars...');
   try {
     const video = compressSourceVideo();
     const result = await api.detectCrop(
@@ -4916,7 +5002,7 @@ async function downloadDependency(tool) {
       renderEngineInfo(state.defaults);
     }
     state.depsMessage = `${DEP_INFO[key].label} ready.`;
-    toast(`${DEP_INFO[key].label} installato`);
+    toast(`${DEP_INFO[key].label} installed`);
     await refreshInfo();
   } catch (error) {
     state.depsMessage = `Download failed: ${errorMessage(error)}`;
@@ -4933,20 +5019,23 @@ function onUpdateStatus(info) {
   if (!info || typeof info !== 'object') return;
   const previous = state.update;
   state.update = info;
+  if (info.isPortable !== undefined) state.isPortable = Boolean(info.isPortable);
   renderUpdate();
-  if (
+  if (info.state === 'portable-available' && info.version) {
+    toast(`New version v${info.version} available! Download the updated portable edition.`);
+  } else if (
     info.state === 'downloaded' &&
     info.version &&
     (!previous || previous.state !== 'downloaded' || previous.version !== info.version)
   ) {
-    toast(`Update ${info.version} ready: restart to install it`);
+    toast(`Update v${info.version} ready: restart to install it`);
   }
 }
 
 function fmtClock(timestamp) {
   const date = new Date(Number(timestamp));
   if (!Number.isFinite(date.getTime())) return '';
-  return date.toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' });
+  return date.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' });
 }
 
 function renderUpdate() {
@@ -4968,31 +5057,36 @@ function renderUpdate() {
   switch (info.state) {
     case 'checking':
       text = 'Checking for updates...';
-      label = 'check';
+      label = 'checking';
       break;
     case 'available':
-      text = `v${info.version || '?'} disponibile · download in corso`;
+      text = `v${info.version || '?'} available · downloading...`;
       label = 'new';
       badgeClass = 'panel-badge new';
       break;
     case 'downloading':
-      text = `Scarico v${info.version || '?'} · ${Math.round(percent)}%`;
+      text = `Downloading v${info.version || '?'} · ${Math.round(percent)}%`;
       if (info.bytesPerSecond) text += ` · ${fmtBytes(info.bytesPerSecond)}/s`;
       label = `${Math.round(percent)}%`;
       break;
+    case 'portable-available':
+      text = `New version v${info.version || '?'} available for download.`;
+      label = 'portable';
+      badgeClass = 'panel-badge new';
+      break;
     case 'downloaded':
-      text = `v${info.version || '?'} ready. It installs on exit or immediately.`;
+      text = `v${info.version || '?'} ready. Restart to apply update.`;
       label = 'ready';
       badgeClass = 'panel-badge new';
       break;
     case 'installing':
-      text = 'Restarting to install the update...';
-      label = 'installo';
+      text = 'Restarting to install update...';
+      label = 'installing';
       break;
     case 'current': {
       const checked = fmtClock(info.lastCheckedAt);
-      text = `Sei aggiornato${current ? ` · v${current}` : ''}${checked ? ` · ultimo controllo ${checked}` : ''}.`;
-      label = 'ok';
+      text = `You are up to date${current ? ` · v${current}` : ''}${checked ? ` · checked at ${checked}` : ''}.`;
+      label = 'up to date';
       break;
     }
     case 'error':
@@ -5001,10 +5095,17 @@ function renderUpdate() {
       badgeClass = 'panel-badge err';
       break;
     case 'dev':
-      text = info.message || 'Updates are checked in the installed app.';
+      text = info.message || 'Automatic updates run in the packaged app.';
       label = 'dev';
       break;
     default:
+      if (state.isPortable || info.isPortable) {
+        text = 'Portable version: updates are downloaded from the releases page.';
+        label = 'portable';
+      } else {
+        text = 'Automatic check every 6 hours.';
+        label = 'auto';
+      }
       break;
   }
 
@@ -5013,7 +5114,19 @@ function renderUpdate() {
   badge.className = badgeClass;
   if (bar) bar.style.width = `${info.state === 'downloaded' ? 100 : percent}%`;
   if (check) check.disabled = busy;
-  if (install) install.hidden = info.state !== 'downloaded';
+  if (install) {
+    if (info.state === 'portable-available') {
+      install.hidden = false;
+      install.textContent = 'Download Portable';
+      install.onclick = () => {
+        api.openExternal(info.portableUrl || 'https://molinays.github.io/MoliDownloader/portable.html');
+      };
+    } else {
+      install.hidden = info.state !== 'downloaded';
+      install.textContent = 'Restart and update';
+      install.onclick = () => installUpdate();
+    }
+  }
 }
 
 async function checkUpdates() {
@@ -5034,6 +5147,137 @@ async function installUpdate() {
     if (!result || !result.ok) toast('No update ready to install', 'err');
   } catch (error) {
     toast(errorMessage(error), 'err');
+  }
+}
+
+
+/* =========================================
+   FIRST-RUN INTERACTIVE TOOLTIP TOUR
+   ========================================= */
+const TOUR_STEPS = [
+  {
+    targetId: 'ezUrl',
+    title: 'Paste any link',
+    desc: 'Paste a video, song, or playlist link here (YouTube, TikTok, Spotify, Instagram, Twitch, and 1000+ others).',
+  },
+  {
+    targetId: 'modeToggle',
+    title: 'Easy or Advanced mode',
+    desc: 'Use Easy mode for quick 1-click downloads, or switch to Advanced mode for multi-link queues, custom resolutions, and subtitles.',
+  },
+  {
+    targetSelector: '.view-tabs',
+    title: 'Editor & GPU Compressor',
+    desc: 'Beyond downloading: trim and arrange your clips in the built-in Editor, or compress videos using GPU hardware acceleration.',
+  },
+  {
+    targetId: 'statusDot',
+    title: '100% Local engines',
+    desc: 'yt-dlp and FFmpeg run completely offline on your computer. Downloaded files are saved straight to your folders.',
+  },
+];
+
+let tourActiveIndex = -1;
+
+function startTour(force = false) {
+  if (!force) {
+    try {
+      if (localStorage.getItem('moli_tour_done')) return;
+    } catch {
+      /* ignore */
+    }
+  }
+  tourActiveIndex = 0;
+  showTourStep(0);
+}
+
+function showTourStep(index) {
+  const overlay = $('tourOverlay');
+  const card = $('tourCard');
+  const spotlight = $('tourSpotlight');
+  if (!overlay || !card) return;
+
+  if (index < 0 || index >= TOUR_STEPS.length) {
+    finishTour();
+    return;
+  }
+  tourActiveIndex = index;
+  const step = TOUR_STEPS[index];
+  let target = null;
+  if (step.targetId) {
+    target = $(step.targetId);
+    if (!target && step.targetId === 'ezUrl') target = $('urlInput');
+  } else if (step.targetSelector) {
+    target = document.querySelector(step.targetSelector);
+  }
+
+  overlay.setAttribute('aria-hidden', 'false');
+  overlay.classList.add('visible');
+
+  $('tourStepBadge').textContent = `Step ${index + 1} of ${TOUR_STEPS.length}`;
+  $('tourCardTitle').textContent = step.title;
+  $('tourCardDesc').textContent = step.desc;
+
+  const prevBtn = $('btnTourPrev');
+  const nextBtn = $('btnTourNext');
+  if (prevBtn) prevBtn.style.display = index === 0 ? 'none' : 'inline-flex';
+  if (nextBtn) nextBtn.textContent = index === TOUR_STEPS.length - 1 ? 'Start using app' : 'Next';
+
+  if (target && spotlight) {
+    const rect = target.getBoundingClientRect();
+    if (rect.width > 0 && rect.height > 0) {
+      spotlight.style.display = 'block';
+      spotlight.style.top = `${Math.max(0, rect.top - 6)}px`;
+      spotlight.style.left = `${Math.max(0, rect.left - 6)}px`;
+      spotlight.style.width = `${rect.width + 12}px`;
+      spotlight.style.height = `${rect.height + 12}px`;
+
+      const cardWidth = 320;
+      const cardHeight = 180;
+      let cardTop = rect.bottom + 14;
+      let cardLeft = Math.max(16, Math.min(window.innerWidth - cardWidth - 20, rect.left));
+
+      if (cardTop + cardHeight > window.innerHeight) {
+        cardTop = Math.max(16, rect.top - cardHeight - 14);
+      }
+      card.style.top = `${cardTop}px`;
+      card.style.left = `${cardLeft}px`;
+      card.style.transform = 'none';
+      return;
+    }
+  }
+
+  if (spotlight) spotlight.style.display = 'none';
+  card.style.top = '50%';
+  card.style.left = '50%';
+  card.style.transform = 'translate(-50%, -50%)';
+}
+
+function nextTourStep() {
+  if (tourActiveIndex >= TOUR_STEPS.length - 1) {
+    finishTour();
+  } else {
+    showTourStep(tourActiveIndex + 1);
+  }
+}
+
+function prevTourStep() {
+  if (tourActiveIndex > 0) {
+    showTourStep(tourActiveIndex - 1);
+  }
+}
+
+function finishTour() {
+  const overlay = $('tourOverlay');
+  if (overlay) {
+    overlay.setAttribute('aria-hidden', 'true');
+    overlay.classList.remove('visible');
+  }
+  tourActiveIndex = -1;
+  try {
+    localStorage.setItem('moli_tour_done', '1');
+  } catch {
+    /* ignore */
   }
 }
 

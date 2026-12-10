@@ -9,60 +9,11 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>MoliDowloader</title>
   <link rel="stylesheet" href="style.css">
-  <style>
-    /* Schermata di avvio: disegnata prima che il resto dell'app sia pronto. */
-    .boot-screen {
-      position: fixed;
-      inset: 0;
-      z-index: 9999;
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      justify-content: center;
-      gap: 14px;
-      background: #0b0c0e;
-      color: #e7e9ec;
-      font-family: system-ui, -apple-system, 'Segoe UI', sans-serif;
-      transition: opacity .25s ease, visibility .25s ease;
-    }
-    body.loaded .boot-screen { opacity: 0; visibility: hidden; }
-    .boot-mark {
-      width: 46px;
-      height: 46px;
-      border-radius: 10px;
-      background: #5b8def;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      color: #fff;
-      font-size: 20px;
-      font-weight: 700;
-    }
-    .boot-name { font-size: 16px; font-weight: 700; letter-spacing: .01em; }
-    .boot-bar { width: 190px; height: 3px; border-radius: 2px; background: #1a1d21; overflow: hidden; }
-    .boot-bar span {
-      display: block;
-      width: 40%;
-      height: 100%;
-      border-radius: 2px;
-      background: #5b8def;
-      animation: boot-slide 1.1s ease-in-out infinite;
-    }
-    @keyframes boot-slide {
-      0% { transform: translateX(-110%); }
-      100% { transform: translateX(360%); }
-    }
-    .boot-text { font-size: 11px; color: #6f757d; letter-spacing: .08em; text-transform: uppercase; }
-  </style>
+  
 </head>
 
-<body>
-  <div id="bootScreen" class="boot-screen" aria-live="polite">
-    <div class="boot-mark">▶</div>
-    <div class="boot-name">MoliDowloader</div>
-    <div class="boot-bar"><span></span></div>
-    <div class="boot-text">Starting…</div>
-  </div>
+<body class="loaded">
+  
   <div class="grid-bg"></div>
   <div id="particles-container"></div>
 
@@ -84,10 +35,13 @@
         <button class="view-tab" data-view="info">Info</button>
       </nav>
 
+      <button id="btnStartTour" class="mode-toggle tour-toggle-btn" type="button" title="Interactive guide to controls">
+        Tutorial
+      </button>
       <button id="modeToggle" class="mode-toggle" type="button" title="Switch between Easy mode and Advanced mode">
         Advanced mode
       </button>
-      <span id="statusDot" class="status-dot" title="Local engines"></span>
+      <span id="statusDot" class="status-dot" title="Local engines (yt-dlp & FFmpeg)"></span>
     </header>
 
     <!-- ============================= DOWNLOAD ============================= -->
@@ -101,14 +55,14 @@
         </div>
 
         <div class="ez-card">
-          <label class="ez-step" for="ezUrl"><span class="ez-step-num">1</span> Paste the link here</label>
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;"><label class="ez-step" for="ezUrl" style="margin-bottom:0;"><span class="ez-step-num">1</span> Paste the link here</label><button id="ezPasteBtn" class="btn-sm ez-paste-btn" type="button" title="Paste from clipboard">Paste</button></div>
           <textarea id="ezUrl" class="ez-input" rows="3" autocomplete="off" spellcheck="false"
-            placeholder="https://www.youtube.com/watch?v=..."></textarea>
-          <div class="ez-help">YouTube, TikTok, Instagram, Facebook, Twitch, Spotify and 1000+ other sites.</div>
+            placeholder="https://www.youtube.com/watch?v=... or any video/music link"></textarea>
+          <div class="ez-help">YouTube, TikTok, Instagram, Facebook, Twitch, Spotify, and 1000+ other sites.</div>
           <div id="ezLinkInfo" class="link-info" hidden></div>
 
           <div class="ez-step"><span class="ez-step-num">2</span> What do you want to save?</div>
-          <div class="ez-choices" role="group" aria-label="Download type">
+          <div class="ez-choices" role="group" aria-label="Download format">
             <button class="ez-choice active" type="button" data-ez-format="video">
               <strong>Video</strong>
               <span>MP4 with picture and sound</span>
@@ -138,9 +92,9 @@
             <button id="ezChangeFolder" class="btn-sm" type="button">Change folder</button>
           </div>
 
-          <div class="ez-step"><span class="ez-step-num">3</span> Press the button</div>
+          <div class="ez-step"><span class="ez-step-num">3</span> Start downloading</div>
           <button id="ezDownloadBtn" class="ez-download" type="button">Download</button>
-          <div class="ez-tip">No account and no browser extension needed. If a site asks you to log in, the app tries your browser cookies automatically.</div>
+          <div class="ez-tip">No account or browser extension needed. If a site requires login, the app tries your browser cookies automatically.</div>
         </div>
       </section>
 
@@ -148,7 +102,7 @@
         <div class="url-card">
           <div class="url-row">
             <textarea id="urlInput" class="url-input" rows="2" autocomplete="off" spellcheck="false"
-              placeholder="Paste one or more links: YouTube, TikTok, Instagram, Facebook, X, Vimeo, Twitch, SoundCloud..."></textarea>
+              placeholder="Paste one or more links: YouTube, TikTok, Instagram, Facebook, X, Vimeo, Twitch, SoundCloud, and 1000+ other sites..."></textarea>
             <button id="dlBtn" class="btn-dl">Download</button>
           </div>
           <div class="site-chips">
@@ -162,7 +116,7 @@
             <span class="chip">SoundCloud</span>
             <span class="chip muted">+1000 sites</span>
           </div>
-          <div class="url-hint">One link per line. The app finds the video for you: if a site hides it behind a player or requires a login, it retries with your browser cookies. No extension needed.</div>
+          <div class="url-hint">One link per line. The app finds the video automatically: if a site hides it behind a player or requires login, it retries with your browser cookies. No extension needed.</div>
           <div id="linkInfo" class="link-info" hidden></div>
         </div>
 
@@ -308,12 +262,7 @@
                 <div class="field">
                   <label for="cookiesFrom">Cookies from browser</label>
                   <select id="cookiesFrom">
-                    <option value="">None (automatic)</option>
-                    <option value="chrome">Chrome</option>
-                    <option value="firefox">Firefox</option>
-                    <option value="edge">Edge</option>
-                    <option value="brave">Brave</option>
-                    <option value="opera">Opera</option>
+                    <option value="">All browsers (automatic)</option>
                   </select>
                 </div>
                 <div class="field">
@@ -321,7 +270,7 @@
                   <input id="proxy" type="text" placeholder="socks5://127.0.0.1:1080">
                 </div>
               </div>
-              <div class="group-hint">Cookies are only needed for private or login-only content. If a download fails, the app tries them automatically.</div>
+              <div class="group-hint">The app reads cookies from every installed browser and every profile (Chrome, Edge, Brave, Vivaldi, Opera, Firefox), newest session first and with the matching User-Agent: that is what unlocks TikTok, Instagram and login-only posts. If a browser is open its cookie file can be locked: close it, or pick another profile here.</div>
             </div>
           </details>
         </div>
@@ -371,7 +320,7 @@
 
       <div class="right">
         <div class="right-head">
-          <h2>Download</h2>
+          <h2>Downloads</h2>
           <button id="btnClearDone" class="btn-icon">Clear</button>
         </div>
 
@@ -587,7 +536,7 @@
 
             <div class="tool-pane" data-panel="snapshot">
               <button id="btnSnapshot" class="btn-dl btn-snapshot">Capture frame</button>
-              <div id="snapshotStatus" class="export-status">The PNG is saved in Pictures\\MoliDowloader.</div>
+              <div id="snapshotStatus" class="export-status">The PNG is saved in Pictures\MoliDowloader.</div>
               <div id="snapshotResult" class="export-result" hidden>
                 <button id="btnOpenSnapshot" class="btn-sm">Open image</button>
                 <button id="btnRevealSnapshot" class="btn-sm">Folder</button>
@@ -682,7 +631,7 @@
             </div>
             <button id="btnExport" class="btn-dl btn-export">Export timeline</button>
             <div class="progress-bar export-bar"><div id="exportBar" class="progress-fill" style="width:0%"></div></div>
-            <div id="exportStatus" class="export-status">Ready to export.</div>
+            <div id="exportStatus" class="export-status">Pronto per l'esportazione.</div>
             <button id="btnCancelExport" class="btn-sm btn-cancel" hidden>Cancel export</button>
             <div id="exportResult" class="export-result" hidden>
               <button id="btnOpenExport" class="btn-sm">Open file</button>
@@ -1033,7 +982,7 @@
       <div class="right compress-right">
         <div class="panel-section gpu-panel">
           <div class="panel-title">
-            <h3>GPU and rendering</h3>
+            <h3>GPU and hardware acceleration</h3>
             <button id="btnScanGpu" class="btn-sm">Scan</button>
           </div>
           <div id="gpuScanStatus" class="gpu-scan-status">No scan yet.</div>
@@ -1046,7 +995,7 @@
             <span class="toggle-label">GPU decoding (NVDEC/D3D11VA)</span>
             <span class="toggle"><input id="compressHwAccel" type="checkbox" checked><span class="slider"></span></span>
           </label>
-          <div id="gpuEncoderHint" class="muted">The scan actually checks which hardware encoders initialize.</div>
+          <div id="gpuEncoderHint" class="muted">The scan actually checks which hardware encoders initialize on your GPU.</div>
         </div>
 
         <div class="panel-section estimate-panel">
@@ -1271,6 +1220,22 @@
     <div class="drop-overlay-card">
       <div class="drop-overlay-title">Drop to import</div>
       <div class="drop-overlay-sub">Video and audio will be added to the timeline</div>
+    </div>
+  </div>
+
+  <div id="tourOverlay" class="tour-overlay" aria-hidden="true">
+    <div id="tourSpotlight" class="tour-spotlight"></div>
+    <div id="tourCard" class="tour-card" role="dialog" aria-modal="true" aria-labelledby="tourCardTitle">
+      <div class="tour-card-header">
+        <span id="tourStepBadge" class="tour-step-badge">Step 1 of 4</span>
+        <button id="btnTourSkip" class="btn-close tour-skip-btn" aria-label="Close tutorial">×</button>
+      </div>
+      <h3 id="tourCardTitle" class="tour-card-title">Paste any link</h3>
+      <p id="tourCardDesc" class="tour-card-desc">Paste a video, song, or playlist URL here (YouTube, TikTok, Spotify, Instagram, Twitch, and more).</p>
+      <div class="tour-card-footer">
+        <button id="btnTourPrev" class="btn-sm" type="button">Back</button>
+        <button id="btnTourNext" class="btn-dl btn-sm" type="button">Next</button>
+      </div>
     </div>
   </div>
 

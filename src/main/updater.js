@@ -1,11 +1,29 @@
 /* MoliDowloader — Copyright © 2026 Molinays · SPDX-License-Identifier: MIT */
 'use strict';
 
+const path = require('path');
 const { app } = require('electron');
 const { autoUpdater } = require('electron-updater');
 
 const CHECK_INTERVAL = 6 * 60 * 60 * 1000;
 const STARTUP_DELAY = 8 * 1000;
+
+function isPortable() {
+  if (
+    process.env.PORTABLE_EXECUTABLE_DIR ||
+    process.env.PORTABLE_EXECUTABLE_FILE ||
+    process.env.PORTABLE_EXECUTABLE_APP_FILENAME
+  ) {
+    return true;
+  }
+  try {
+    const exeName = path.basename(app.getPath('exe')).toLowerCase();
+    if (exeName.includes('portable')) return true;
+  } catch {
+    /* ignore */
+  }
+  return false;
+}
 
 let send = () => {};
 let started = false;
@@ -15,6 +33,7 @@ let intervalTimer = null;
 let lastState = {
   state: 'idle',
   currentVersion: app.getVersion(),
+  isPortable: isPortable(),
   percent: 0,
   message: '',
   lastCheckedAt: null,
@@ -33,6 +52,7 @@ function publish(patch) {
     ...lastState,
     ...patch,
     currentVersion: app.getVersion(),
+    isPortable: isPortable(),
   };
   send('update:status', lastState);
 }
@@ -42,9 +62,11 @@ function resetTransient() {
 }
 
 function setupEvents() {
-  autoUpdater.autoDownload = true;
-  autoUpdater.autoInstallOnAppQuit = true;
-  autoUpdater.autoRunAppAfterInstall = true;
+  const portable = isPortable();
+  // Se l'app è in versione portable, non deve MAI scaricare il setup installer!
+  autoUpdater.autoDownload = !portable;
+  autoUpdater.autoInstallOnAppQuit = !portable;
+  autoUpdater.autoRunAppAfterInstall = !portable;
   autoUpdater.allowPrerelease = false;
   autoUpdater.allowDowngrade = false;
   autoUpdater.disableWebInstaller = true;
@@ -61,11 +83,26 @@ function setupEvents() {
 
   autoUpdater.on('update-available', (info) => {
     resetTransient();
+    const portable = isPortable();
+    if (portable) {
+      publish({
+        state: 'portable-available',
+        version: info && info.version,
+        releaseName: info && info.releaseName,
+        lastCheckedAt: Date.now(),
+        isPortable: true,
+        portableUrl: 'https://molinays.github.io/MoliDownloader/portable.html',
+        message: `Nuova versione ${info && info.version ? 'v' + info.version : ''} disponibile.`,
+      });
+      return;
+    }
+
     publish({
       state: 'available',
       version: info && info.version,
       releaseName: info && info.releaseName,
       lastCheckedAt: Date.now(),
+      isPortable: false,
       message: 'New version found: downloading...',
     });
   });
@@ -91,7 +128,7 @@ function setupEvents() {
       state: 'downloaded',
       version: info && info.version,
       percent: 100,
-      message: 'Update ready: it installs on exit or immediately.',
+      message: 'Update ready: click to restart and update.',
     });
   });
 
@@ -108,7 +145,7 @@ async function check(manual) {
   if (!app.isPackaged) {
     publish({
       state: 'dev',
-      message: 'Automatic updates only work in the installed app.',
+      message: 'Automatic updates only work in the packaged app.',
     });
     return { ok: false, dev: true };
   }
@@ -132,10 +169,12 @@ async function check(manual) {
 
 function install() {
   if (lastState.state !== 'downloaded') return { ok: false };
-  publish({ state: 'installing', message: 'Restarting to install the update...' });
+  publish({ state: 'installing', message: 'Restarting to install update...' });
   setImmediate(() => {
     try {
-      autoUpdater.quitAndInstall(false, true);
+      // isSilent: true -> evita il wizard NSIS di default!
+      // isForceRunAfter: true -> riavvia l'app aggiornata!
+      autoUpdater.quitAndInstall(true, true);
     } catch (error) {
       publish({
         state: 'error',
@@ -159,7 +198,7 @@ function start(broadcast) {
   if (!app.isPackaged) {
     publish({
       state: 'dev',
-      message: 'Automatic updates only work in the installed app.',
+      message: 'Automatic updates only work in the packaged app.',
     });
     return;
   }
@@ -177,4 +216,4 @@ function stop() {
   intervalTimer = null;
 }
 
-module.exports = { start, stop, check, install, state };
+module.exports = { start, stop, check, install, state, isPortable };
