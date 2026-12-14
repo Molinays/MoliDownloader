@@ -99,19 +99,19 @@
             MoliDowloader supports <strong>over 1000 websites</strong> thanks to the integrated yt-dlp engine. Among the most popular:
           </p>
           <ul>
-            <li><strong>Video and Social:</strong> YouTube, TikTok (without watermark), Instagram Reels and Posts, X / Twitter, Facebook Video, Reddit, Twitch, Vimeo, Dailymotion.</li>
+            <li><strong>Video and Social:</strong> YouTube, TikTok, Instagram Reels and Posts, X / Twitter, Facebook Video, Reddit, Twitch, Vimeo, Dailymotion.</li>
             <li><strong>Music and Podcasts:</strong> Spotify, SoundCloud, YouTube Music, Mixcloud, Bandcamp.</li>
             <li><strong>Streaming Platforms:</strong> Sites with embedded video players and protected HLS streaming (e.g. StreamingCommunity, VixCloud and similar).</li>
           </ul>
         </details>
 
         <details>
-          <summary>Can I download a TikTok video without logging in?</summary>
+          <summary>Do I need to log in to download from TikTok?</summary>
           <p>
-            Yes, for public videos. MoliDowloader reads TikTok's <strong>official public player data</strong> for the video, picks the best available quality, and downloads the MP4 without watermark: no account, no login, no browser extension.
+            Yes. TikTok now requires a login even for public videos. MoliDowloader uses the session of a <strong>closed browser</strong> where you are signed in to TikTok, and finds it by itself among Chrome, Edge, Brave, Vivaldi, Opera and Firefox profiles.
           </p>
           <p>
-            Private, friends-only, or age-restricted posts still need the session cookies described under <em>Protected sites</em>.
+            If no browser has a TikTok session, or your browser is open, press <strong>Accedi a TikTok</strong> in the error message: you sign in once inside the app, the session stays on your PC and the download restarts by itself.
           </p>
         </details>
 
@@ -190,7 +190,7 @@
           <ul>
             <li>In MoliDowloader's settings keep <strong>Use cookies if needed</strong> enabled, or pick a specific browser profile under <em>Cookies from browser</em>.</li>
             <li>The app reads the session cookies of <strong>every installed browser and every profile</strong> (Chrome, Edge, Brave, Vivaldi, Chromium, Opera, Firefox), newest session first, and retries TikTok, Instagram and login-only posts with the matching User-Agent.</li>
-            <li>Profiles protected by Chrome's app-bound encryption are skipped automatically and the other profiles are used. If a browser is open, its cookie file stays locked: close it (or pick another profile under <em>Cookies from browser</em>) and press Retry.</li>
+            <li>Profiles protected by Chrome's app-bound encryption are skipped automatically and the other profiles are used. If a browser is open, its cookie file stays locked: the app skips it and tries the others. You can also close it and press Retry, or sign in once inside the app.</li>
           </ul>
         </details>
       </div>
