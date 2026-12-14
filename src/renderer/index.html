@@ -31,200 +31,310 @@
         <button class="view-tab" data-view="info">Info</button>
       </nav>
 
-<span class="header-spacer"></span>
-      <button id="btnStartTour" class="header-link" type="button" title="Breve guida ai comandi">Guida</button>
+      <button id="btnStartTour" class="mode-toggle tour-toggle-btn" type="button" title="Guida interattiva ai comandi">
+        Guida
+      </button>
+      <button id="modeToggle" class="mode-toggle" type="button" title="Passa dalla modalità semplice a quella avanzata e viceversa">
+        Modalità avanzata
+      </button>
       <span id="statusDot" class="status-dot" title="Motori locali (yt-dlp e FFmpeg)"></span>
     </header>
 
     <!-- ============================= DOWNLOAD ============================= -->
-    <main id="viewDownload" class="dl-view">
-      <div class="dl-col">
-        <h1 class="dl-title">Incolla un link, al resto pensa l'app.</h1>
+    <main id="viewDownload">
+      <!-- Easy mode: tre passaggi, nessuna impostazione da capire. -->
+      <section id="ezPanel" class="ez-panel" aria-label="Download semplice">
+        <div class="ez-head">
+          <h1>Scarica un video o una canzone</h1>
+          <p class="ez-lead">Incolla un link, scegli cosa vuoi e premi Scarica. Tutto qui.</p>
+        </div>
 
-        <section class="drop" aria-label="Nuovo download">
-          <div class="drop-field">
-            <textarea id="urlInput" class="url-input" rows="1" autocomplete="off" spellcheck="false"
-              aria-label="Link da scaricare"
-              placeholder="Link di YouTube, TikTok, Instagram, SoundCloud e altri 1000 siti"></textarea>
-            <div id="linkInfo" class="link-info" hidden></div>
-            <button id="btnPaste" class="btn-paste" type="button" title="Incolla dagli appunti">Incolla</button>
-            <button id="dlBtn" class="btn-dl" type="button">Scarica</button>
+        <div class="ez-card">
+          <div class="ez-link-head">
+            <label class="ez-step" for="ezUrl"><span class="ez-step-num">1</span> Incolla qui il link</label>
+            <button id="ezPasteBtn" class="btn-sm" type="button" title="Incolla dagli appunti">Incolla</button>
           </div>
-          <div class="drop-choices">
-            <div class="seg" role="group" aria-label="Cosa salvare">
-              <button class="tab active" id="tabVideo" data-tab="video" type="button">Video</button>
-              <button class="tab" id="tabAudio" data-tab="audio" type="button">Solo audio</button>
-            </div>
-            <label class="chip-select" id="qualityChip">
-              <span>Qualità</span>
-              <select id="quality">
-                <option value="best">Migliore</option>
-                <option value="2160">4K</option>
-                <option value="1440">1440p</option>
-                <option value="1080" selected>1080p</option>
-                <option value="720">720p</option>
-                <option value="480">480p</option>
-                <option value="360">360p</option>
-              </select>
-            </label>
-            <label class="chip-select" id="audioFormatChip" hidden>
-              <span>Formato</span>
-              <select id="audioFormat">
-                <option value="mp3" selected>MP3</option>
-                <option value="m4a">M4A</option>
-                <option value="opus">Opus</option>
-                <option value="flac">FLAC</option>
-                <option value="wav">WAV</option>
-                <option value="best">Originale</option>
-              </select>
-            </label>
-            <button class="chip" id="folderChip" type="button" title="Cambia cartella">
-              <span>In</span> <strong id="folderChipPath">Download</strong>
+          <textarea id="ezUrl" class="ez-input" rows="3" autocomplete="off" spellcheck="false"
+            placeholder="https://www.youtube.com/watch?v=... o qualsiasi link a video o musica"></textarea>
+          <div class="ez-help">YouTube, TikTok, Instagram, Facebook, Twitch, Spotify e oltre 1000 altri siti.</div>
+          <div id="ezLinkInfo" class="link-info" hidden></div>
+
+          <div class="ez-step"><span class="ez-step-num">2</span> Cosa vuoi salvare?</div>
+          <div class="ez-choices" role="group" aria-label="Formato del download">
+            <button class="ez-choice active" type="button" data-ez-format="video">
+              <strong>Video</strong>
+              <span>MP4 con immagine e audio</span>
             </button>
-            <button class="more" id="btnMoreOptions" type="button" aria-controls="optionsSheet" aria-expanded="false">Altre opzioni</button>
+            <button class="ez-choice" type="button" data-ez-format="audio">
+              <strong>Solo audio</strong>
+              <span>MP3 per musica e podcast</span>
+            </button>
           </div>
-        </section>
 
-        <div class="queue-head">
-          <h2>Download</h2>
-          <button id="btnClearDone" class="btn-quiet" type="button" hidden>Pulisci completati</button>
+          <div class="ez-row" id="ezQualityRow">
+            <label for="ezQuality">Qualità</label>
+            <select id="ezQuality">
+              <option value="best">Migliore disponibile</option>
+              <option value="1080" selected>Full HD (1080p)</option>
+              <option value="720">HD (720p)</option>
+              <option value="480">SD (480p)</option>
+              <option value="360">Bassa (360p)</option>
+            </select>
+          </div>
+
+          <div class="ez-row ez-folder-row">
+            <div class="ez-folder-main">
+              <span class="ez-row-label">Salva in</span>
+              <span id="ezFolderPath" class="ez-folder-path">Download</span>
+            </div>
+            <button id="ezChangeFolder" class="btn-sm" type="button">Cambia cartella</button>
+          </div>
+
+          <div class="ez-step"><span class="ez-step-num">3</span> Avvia il download</div>
+          <button id="ezDownloadBtn" class="ez-download" type="button">Scarica</button>
+          <div class="ez-tip">Se un sito chiede di accedere (TikTok e Instagram lo fanno spesso), puoi accedere dal messaggio di errore.</div>
         </div>
-        <div id="jobsList" class="jobs-list">
-          <div class="empty-state"><strong>Ancora niente qui</strong><span>Incolla un link e premi Scarica: qui vedi l'avanzamento e i file salvati.</span></div>
+      </section>
+
+      <div class="left">
+        <div class="url-card">
+          <div class="url-row">
+            <textarea id="urlInput" class="url-input" rows="2" autocomplete="off" spellcheck="false"
+              placeholder="Incolla uno o più link: YouTube, TikTok, Instagram, Facebook, X, Vimeo, Twitch, SoundCloud e oltre 1000 altri siti..."></textarea>
+            <button id="dlBtn" class="btn-dl">Scarica</button>
+          </div>
+          <div class="url-hint">Un link per riga. Se un sito nasconde il video dietro un player, l’app lo cerca; se chiede di accedere, puoi accedere dal messaggio di errore.</div>
+          <div id="linkInfo" class="link-info" hidden></div>
         </div>
+
+        <div class="tabs">
+          <button class="tab active" id="tabVideo" data-tab="video">Video</button>
+          <button class="tab" id="tabAudio" data-tab="audio">Audio</button>
+        </div>
+
+        <div id="videoSettings">
+          <details class="settings-group" open>
+            <summary>
+              <span class="group-title">Uscita</span>
+              <span class="group-note">Qualità, cartella e nome del file</span>
+            </summary>
+            <div class="group-body">
+              <div class="settings-grid">
+                <div class="field">
+                  <label for="quality">Qualità</label>
+                  <select id="quality">
+                    <option value="best">Migliore (automatica)</option>
+                    <option value="2160">4K (2160p)</option>
+                    <option value="1440">QHD (1440p)</option>
+                    <option value="1080" selected>Full HD (1080p)</option>
+                    <option value="720">HD (720p)</option>
+                    <option value="480">SD (480p)</option>
+                    <option value="360">Bassa (360p)</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="outputDir">Cartella di destinazione</label>
+                  <div class="folder-row">
+                    <input id="outputDir" type="text" placeholder="Download">
+                    <button class="btn-icon" data-pick-folder="video" title="Sfoglia">Sfoglia</button>
+                  </div>
+                </div>
+                <div class="field full">
+                  <label for="outputTmpl">Modello del nome file</label>
+                  <input id="outputTmpl" type="text" value="%(title)s.%(ext)s" placeholder="%(title)s.%(ext)s">
+                </div>
+              </div>
+            </div>
+          </details>
+
+          <details class="settings-group">
+            <summary>
+              <span class="group-title">Sottotitoli</span>
+              <span class="group-note">Lingue e incorporamento</span>
+            </summary>
+            <div class="group-body">
+              <div class="settings-grid">
+                <div class="field">
+                  <label for="subLangs">Lingue dei sottotitoli</label>
+                  <input id="subLangs" type="text" value="en,it" placeholder="en,it,fr">
+                </div>
+              </div>
+              <div class="toggles-grid">
+                <label class="toggle-item">
+                  <span class="toggle-label">Scarica i sottotitoli</span>
+                  <span class="toggle"><input type="checkbox" id="subtitles"><span class="slider"></span></span>
+                </label>
+                <label class="toggle-item">
+                  <span class="toggle-label">Incorpora nel video</span>
+                  <span class="toggle"><input type="checkbox" id="embedSubs"><span class="slider"></span></span>
+                </label>
+              </div>
+            </div>
+          </details>
+
+          <details class="settings-group" open>
+            <summary>
+              <span class="group-title">Opzioni</span>
+              <span class="group-note">Cosa scaricare e come</span>
+            </summary>
+            <div class="group-body">
+              <div class="toggles-grid">
+                <label class="toggle-item">
+                  <span class="toggle-label">Playlist intera</span>
+                  <span class="toggle"><input type="checkbox" id="playlist"><span class="slider"></span></span>
+                </label>
+                <label class="toggle-item">
+                  <span class="toggle-label">Incorpora la miniatura</span>
+                  <span class="toggle"><input type="checkbox" id="embedThumb" checked><span class="slider"></span></span>
+                </label>
+                <label class="toggle-item">
+                  <span class="toggle-label">Incorpora i metadati</span>
+                  <span class="toggle"><input type="checkbox" id="metadata" checked><span class="slider"></span></span>
+                </label>
+                <label class="toggle-item">
+                  <span class="toggle-label">SponsorBlock</span>
+                  <span class="toggle"><input type="checkbox" id="sponsorblock"><span class="slider"></span></span>
+                </label>
+                <label class="toggle-item">
+                  <span class="toggle-label">Aggira i blocchi geografici</span>
+                  <span class="toggle"><input type="checkbox" id="geoBypass"><span class="slider"></span></span>
+                </label>
+                <label class="toggle-item" title="Se un download non riesce, riprova da solo con altre impostazioni">
+                  <span class="toggle-label">Riprova in automatico</span>
+                  <span class="toggle"><input type="checkbox" id="autoRetry" checked><span class="slider"></span></span>
+                </label>
+                <label class="toggle-item" title="Prova in automatico i cookie del browser installato">
+                  <span class="toggle-label">Usa i cookie se serve</span>
+                  <span class="toggle"><input type="checkbox" id="cookieFallback" checked><span class="slider"></span></span>
+                </label>
+              </div>
+            </div>
+          </details>
+
+          <details class="settings-group">
+            <summary>
+              <span class="group-title">Prestazioni</span>
+              <span class="group-note">Coda, tentativi e banda</span>
+            </summary>
+            <div class="group-body">
+              <div class="settings-grid">
+                <div class="field">
+                  <label for="maxParallel">Download in parallelo</label>
+                  <input id="maxParallel" type="number" value="2" min="1" max="8">
+                </div>
+                <div class="field">
+                  <label for="retries">Tentativi per link</label>
+                  <input id="retries" type="number" value="10" min="1" max="99">
+                </div>
+                <div class="field">
+                  <label for="concurrentFragments">Frammenti in parallelo</label>
+                  <input id="concurrentFragments" type="number" value="8" min="1" max="16">
+                </div>
+                <div class="field">
+                  <label for="rateLimit">Limite di banda</label>
+                  <input id="rateLimit" type="text" placeholder="es. 5M, 1.5M">
+                </div>
+              </div>
+              <div class="group-hint">Da 1 a 8 download alla volta: gli altri link aspettano in coda. Il limite di banda è facoltativo (es. 5M = 5 MB/s).</div>
+            </div>
+          </details>
+
+          <details class="settings-group">
+            <summary>
+              <span class="group-title">Accessi e rete</span>
+              <span class="group-note">Accessi ai siti, cookie e proxy</span>
+            </summary>
+            <div class="group-body">
+              <div class="settings-grid">
+                <div class="field">
+                  <label for="cookiesFrom">Cookie dal browser</label>
+                  <select id="cookiesFrom">
+                    <option value="">Tutti i browser (automatico)</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="proxy">Proxy (facoltativo)</label>
+                  <input id="proxy" type="text" placeholder="socks5://127.0.0.1:1080">
+                </div>
+              </div>
+              <div class="group-hint">I cookie del browser funzionano con Firefox. Chrome, Edge e gli altri browser Chromium di solito li tengono bloccati su Windows: per i video visibili solo dopo l’accesso, accedi da qui. La sessione resta su questo computer.</div>
+              <div class="account-list" data-accounts-list></div>
+            </div>
+          </details>
+        </div>
+
+        <div id="audioSettings" style="display:none">
+          <details class="settings-group" open>
+            <summary>
+              <span class="group-title">Audio</span>
+              <span class="group-note">Formato, bitrate e cartella</span>
+            </summary>
+            <div class="group-body">
+              <div class="settings-grid">
+                <div class="field">
+                  <label for="audioFormat">Formato</label>
+                  <select id="audioFormat">
+                    <option value="mp3" selected>MP3</option>
+                    <option value="m4a">M4A (AAC)</option>
+                    <option value="opus">Opus</option>
+                    <option value="flac">FLAC</option>
+                    <option value="wav">WAV</option>
+                    <option value="best">Migliore (senza conversione)</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="audioQuality">Bitrate</label>
+                  <select id="audioQuality">
+                    <option value="320">320 kbps</option>
+                    <option value="256">256 kbps</option>
+                    <option value="192" selected>192 kbps</option>
+                    <option value="128">128 kbps</option>
+                    <option value="96">96 kbps</option>
+                  </select>
+                </div>
+                <div class="field full">
+                  <label for="outputDirAudio">Cartella di destinazione</label>
+                  <div class="folder-row">
+                    <input id="outputDirAudio" type="text" placeholder="Download">
+                    <button class="btn-icon" data-pick-folder="audio" title="Sfoglia">Sfoglia</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </details>
+        </div>
+
       </div>
 
-      <div class="sheet-backdrop" id="optionsBackdrop" hidden></div>
-      <aside id="optionsSheet" class="sheet" aria-label="Altre opzioni" aria-hidden="true">
-        <div class="sheet-head">
-          <h2>Altre opzioni</h2>
-          <button id="btnCloseOptions" class="btn-quiet" type="button" aria-label="Chiudi">Chiudi</button>
+      <div class="right">
+        <div class="right-head">
+          <h2>Download</h2>
+          <button id="btnClearDone" class="btn-sm" hidden>Rimuovi completati</button>
         </div>
-        <div class="sheet-body">
-          <div id="videoSettings">
-            <section class="sheet-group">
-              <h3>Video</h3>
-              <div class="field">
-                <label for="outputDir">Cartella</label>
-                <div class="folder-row">
-                  <input id="outputDir" type="text" placeholder="Download">
-                  <button class="btn-icon" data-pick-folder="video" type="button">Scegli</button>
-                </div>
-              </div>
-              <div class="field">
-                <label for="outputTmpl">Nome del file</label>
-                <input id="outputTmpl" type="text" value="%(title)s.%(ext)s" placeholder="%(title)s.%(ext)s">
-              </div>
-            </section>
-          </div>
 
-          <div id="audioSettings" style="display:none">
-            <section class="sheet-group">
-              <h3>Audio</h3>
-              <div class="field">
-                <label for="audioQuality">Qualità audio</label>
-                <select id="audioQuality">
-                  <option value="320">320 kbps</option>
-                  <option value="256">256 kbps</option>
-                  <option value="192" selected>192 kbps</option>
-                  <option value="128">128 kbps</option>
-                  <option value="96">96 kbps</option>
-                </select>
-              </div>
-              <div class="field">
-                <label for="outputDirAudio">Cartella</label>
-                <div class="folder-row">
-                  <input id="outputDirAudio" type="text" placeholder="Download">
-                  <button class="btn-icon" data-pick-folder="audio" type="button">Scegli</button>
-                </div>
-              </div>
-            </section>
-          </div>
-
-          <section class="sheet-group">
-            <h3>Cosa scaricare</h3>
-            <label class="toggle-item"><span class="toggle-label">Playlist intera<small>Tutti i video del link, in una cartella</small></span>
-              <span class="toggle"><input type="checkbox" id="playlist"><span class="slider"></span></span></label>
-            <label class="toggle-item"><span class="toggle-label">Sottotitoli</span>
-              <span class="toggle"><input type="checkbox" id="subtitles"><span class="slider"></span></span></label>
-            <label class="toggle-item"><span class="toggle-label">Sottotitoli dentro il video</span>
-              <span class="toggle"><input type="checkbox" id="embedSubs"><span class="slider"></span></span></label>
-            <div class="field">
-              <label for="subLangs">Lingue dei sottotitoli</label>
-              <input id="subLangs" type="text" value="it,en" placeholder="it,en,fr">
-            </div>
-            <label class="toggle-item"><span class="toggle-label">Copertina nel file</span>
-              <span class="toggle"><input type="checkbox" id="embedThumb" checked><span class="slider"></span></span></label>
-            <label class="toggle-item"><span class="toggle-label">Informazioni nel file</span>
-              <span class="toggle"><input type="checkbox" id="metadata" checked><span class="slider"></span></span></label>
-            <label class="toggle-item"><span class="toggle-label">Salta sponsor<small>Solo YouTube, con SponsorBlock</small></span>
-              <span class="toggle"><input type="checkbox" id="sponsorblock"><span class="slider"></span></span></label>
-          </section>
-
-          <section class="sheet-group">
-            <h3>Accessi ai siti</h3>
-            <p class="group-hint">Per TikTok, Instagram e gli altri siti che chiedono l'accesso l'app usa il login che trova in un browser chiuso, oppure quello fatto qui. La sessione resta su questo computer.</p>
-            <div class="account-list" data-accounts-list></div>
-            <label class="toggle-item"><span class="toggle-label">Usa gli accessi dei browser<small>Solo quando un sito li chiede</small></span>
-              <span class="toggle"><input type="checkbox" id="cookieFallback" checked><span class="slider"></span></span></label>
-            <div class="field">
-              <label for="cookiesFrom">Browser preferito</label>
-              <select id="cookiesFrom">
-                <option value="">Automatico</option>
-              </select>
-            </div>
-          </section>
-
-          <section class="sheet-group">
-            <h3>Rete e coda</h3>
-            <label class="toggle-item"><span class="toggle-label">Riprova da solo<small>Con altre impostazioni se un download fallisce</small></span>
-              <span class="toggle"><input type="checkbox" id="autoRetry" checked><span class="slider"></span></span></label>
-            <label class="toggle-item"><span class="toggle-label">Aggira i blocchi per paese<small>Funziona solo con alcuni siti</small></span>
-              <span class="toggle"><input type="checkbox" id="geoBypass"><span class="slider"></span></span></label>
-            <div class="field-grid">
-              <div class="field">
-                <label for="maxParallel">Download insieme</label>
-                <input id="maxParallel" type="number" value="2" min="1" max="8">
-              </div>
-              <div class="field">
-                <label for="retries">Tentativi per link</label>
-                <input id="retries" type="number" value="10" min="1" max="99">
-              </div>
-              <div class="field">
-                <label for="concurrentFragments">Parti in parallelo</label>
-                <input id="concurrentFragments" type="number" value="8" min="1" max="16">
-              </div>
-              <div class="field">
-                <label for="rateLimit">Limite di banda</label>
-                <input id="rateLimit" type="text" placeholder="es. 5M">
-              </div>
-            </div>
-            <div class="field">
-              <label for="proxy">Proxy</label>
-              <input id="proxy" type="text" placeholder="socks5://127.0.0.1:1080">
-            </div>
-          </section>
-
-          <section class="sheet-group">
-            <h3>Motore</h3>
-            <div class="info-row"><span>yt-dlp</span><span id="ytdlpVersion">...</span></div>
-            <div class="info-row"><span>FFmpeg</span><span id="ffmpegVersion">...</span></div>
-            <div class="info-row"><span>Cartella dei download</span><button id="btnOpenDownloads" class="link-btn" type="button">Apri</button></div>
-            <button id="btnUpdateYtdlp" class="btn-sm update-btn" type="button">Aggiorna yt-dlp</button>
-            <div id="updateStatus" class="update-status"></div>
-          </section>
+        <div id="jobsList" class="jobs-list">
+          <div class="empty-state"><strong>Ancora nessun download</strong><span>Incolla un link e premi Scarica. L’avanzamento e i file completati compaiono qui.</span></div>
         </div>
-      </aside>
+
+        <div class="panel-section info-panel">
+          <h3>Motore</h3>
+          <div class="info-row"><span>yt-dlp</span><span id="ytdlpVersion" class="mono">...</span></div>
+          <div class="info-row"><span>FFmpeg</span><span id="ffmpegVersion" class="mono">...</span></div>
+          <div class="info-row"><span>Cartella download</span><button id="btnOpenDownloads" class="link-btn">Apri</button></div>
+          <button id="btnUpdateYtdlp" class="btn-sm update-btn">Aggiorna yt-dlp</button>
+          <div id="updateStatus" class="update-status"></div>
+        </div>
+      </div>
     </main>
 
     <!-- ============================== EDITOR ============================== -->
     <main id="viewEditor" class="editor-view" hidden>
       <div class="editor-topbar">
         <div class="editor-actions">
-          <button id="btnImport" class="btn-icon" title="Importa video o audio (o trascinali nella finestra)">+ Clip</button>
+          <button id="btnImport" class="btn-icon" title="Importa video o audio (oppure trascinali nella finestra)">+ Clip</button>
           <button id="btnAddMusic" class="btn-icon">+ Musica</button>
           <button id="btnUndo" class="btn-icon icon-only" title="Annulla (Ctrl+Z)" disabled>↶</button>
-          <button id="btnRedo" class="btn-icon icon-only" title="Ripeti (Ctrl+Maiusc+Z)" disabled>↷</button>
+          <button id="btnRedo" class="btn-icon icon-only" title="Ripeti (Ctrl+Shift+Z)" disabled>↷</button>
           <button id="btnClearProject" class="btn-icon">Svuota</button>
         </div>
         <div class="project-name">
@@ -245,7 +355,7 @@
               <strong id="trimChipValue">0:00 - 0:00</strong>
             </button>
             <div class="preview-empty" id="previewEmpty">
-              <div>Importa le clip o trascina qui i file</div>
+              <div>Importa clip o trascina qui i file</div>
               <div class="preview-empty-sub">Scegli uno strumento e inizia a modificare</div>
             </div>
             <div class="preview-badge" id="previewBadge" hidden>AUDIO</div>
@@ -262,7 +372,7 @@
             <span id="edTime" class="mono">00:00.0 / 00:00.0</span>
             <span id="edFrame" class="mono">F: 0</span>
             <label class="chip-toggle" title="Ripeti la selezione"><input id="previewLoop" type="checkbox"><span>Ripeti</span></label>
-            <label class="chip-toggle" title="Audio dell'anteprima"><input id="previewMute" type="checkbox"><span>Muto</span></label>
+            <label class="chip-toggle" title="Audio dell’anteprima"><input id="previewMute" type="checkbox"><span>Muto</span></label>
             <span id="edSelection" class="muted">Nessuna clip selezionata</span>
             <input id="edScrub" class="scrub" type="range" min="0" max="1000" step="1" value="0" aria-label="Posizione nella selezione">
           </div>
@@ -281,7 +391,7 @@
             <button class="tool-tab" data-tool="color">Colore</button>
             <button class="tool-tab" data-tool="transform">Ruota</button>
             <button class="tool-tab" data-tool="audio">Audio</button>
-            <button class="tool-tab" data-tool="resize">Scala</button>
+            <button class="tool-tab" data-tool="resize">Dimensione</button>
             <button class="tool-tab" data-tool="speed">Velocità</button>
             <button class="tool-tab" data-tool="snapshot">Fotogramma</button>
             <button class="tool-tab" data-tool="inspect">Dettagli</button>
@@ -342,7 +452,7 @@
                   <input id="colorTemperature" type="range" min="2500" max="10000" step="100" value="6500">
                 </div>
               </div>
-              <div class="tool-hint">L'anteprima è indicativa; l'esportazione usa i filtri eq e colortemperature di FFmpeg.</div>
+              <div class="tool-hint">L’anteprima è indicativa; l’esportazione usa i filtri FFmpeg eq e colortemperature.</div>
             </div>
 
             <div class="tool-pane" data-panel="transform">
@@ -353,8 +463,8 @@
                 <button class="btn-sm" data-rotate="reset">Ripristina</button>
               </div>
               <div class="toggles-grid">
-                <label class="toggle-item"><span class="toggle-label">Specchia in orizzontale</span><span class="toggle"><input id="flipH" type="checkbox"><span class="slider"></span></span></label>
-                <label class="toggle-item"><span class="toggle-label">Specchia in verticale</span><span class="toggle"><input id="flipV" type="checkbox"><span class="slider"></span></span></label>
+                <label class="toggle-item"><span class="toggle-label">Rifletti in orizzontale</span><span class="toggle"><input id="flipH" type="checkbox"><span class="slider"></span></span></label>
+                <label class="toggle-item"><span class="toggle-label">Rifletti in verticale</span><span class="toggle"><input id="flipV" type="checkbox"><span class="slider"></span></span></label>
               </div>
               <div class="tool-hint" id="transformHint">Nessuna rotazione.</div>
             </div>
@@ -393,7 +503,7 @@
                 <label for="clipZoom">Scala della clip <span class="range-value" id="clipZoomValue">100%</span></label>
                 <input id="clipZoom" type="range" min="20" max="300" step="5" value="100">
               </div>
-              <div class="tool-hint">Sotto il 100% la clip resta al centro del quadro; sopra il 100% viene ritagliata dal centro.</div>
+              <div class="tool-hint">Sotto il 100% la clip resta centrata nel riquadro; sopra il 100% viene ritagliata dal centro.</div>
             </div>
 
             <div class="tool-pane" data-panel="speed">
@@ -409,21 +519,21 @@
                 <label for="clipSpeed">Velocità <span class="range-value" id="clipSpeedValue">1x</span></label>
                 <input id="clipSpeed" type="range" min="0.5" max="2" step="0.05" value="1">
               </div>
-              <div class="tool-hint">L'audio segue la velocità della clip.</div>
+              <div class="tool-hint">L’audio segue la velocità della clip.</div>
             </div>
 
             <div class="tool-pane" data-panel="snapshot">
-              <button id="btnSnapshot" class="btn-dl btn-snapshot">Cattura il fotogramma</button>
+              <button id="btnSnapshot" class="btn-dl btn-snapshot">Cattura fotogramma</button>
               <div id="snapshotStatus" class="export-status">Il PNG viene salvato in Immagini\MoliDowloader.</div>
               <div id="snapshotResult" class="export-result" hidden>
-                <button id="btnOpenSnapshot" class="btn-sm">Apri l'immagine</button>
-                <button id="btnRevealSnapshot" class="btn-sm">Mostra nella cartella</button>
+                <button id="btnOpenSnapshot" class="btn-sm">Apri immagine</button>
+                <button id="btnRevealSnapshot" class="btn-sm">Cartella</button>
               </div>
             </div>
 
             <div class="tool-pane" data-panel="inspect">
               <div id="clipInspect" class="inspect-grid">
-                <div class="muted">Seleziona una clip per vedere i dettagli tecnici.</div>
+                <div class="muted">Seleziona una clip per vederne i dettagli tecnici.</div>
               </div>
             </div>
           </div>
@@ -432,10 +542,10 @@
         <aside class="inspector-col">
           <div class="panel-section music-panel">
             <div class="panel-title">
-              <h3>Musica</h3>
+              <h3>Traccia musicale</h3>
               <button id="btnMusicPick" class="btn-sm">Scegli</button>
             </div>
-            <div id="musicEmpty" class="muted">Nessuna musica. Verrà mixata sotto l'audio delle clip.</div>
+            <div id="musicEmpty" class="muted">Nessuna musica. Verrà mixata sotto l’audio delle clip.</div>
             <div id="musicBody" hidden>
               <div class="music-name" id="musicName"></div>
               <div class="field">
@@ -456,7 +566,7 @@
                 <span class="toggle-label">Ripeti la musica</span>
                 <span class="toggle"><input id="musicLoop" type="checkbox" checked><span class="slider"></span></span>
               </label>
-              <button id="btnMusicRemove" class="btn-sm btn-cancel">Rimuovi la musica</button>
+              <button id="btnMusicRemove" class="btn-sm btn-cancel">Rimuovi musica</button>
             </div>
           </div>
 
@@ -509,11 +619,11 @@
             </div>
             <button id="btnExport" class="btn-dl btn-export">Esporta la timeline</button>
             <div class="progress-bar export-bar"><div id="exportBar" class="progress-fill" style="width:0%"></div></div>
-            <div id="exportStatus" class="export-status">Pronto per esportare.</div>
-            <button id="btnCancelExport" class="btn-sm btn-cancel" hidden>Annulla l'esportazione</button>
+            <div id="exportStatus" class="export-status">Pronto per l’esportazione.</div>
+            <button id="btnCancelExport" class="btn-sm btn-cancel" hidden>Annulla esportazione</button>
             <div id="exportResult" class="export-result" hidden>
-              <button id="btnOpenExport" class="btn-sm">Apri il file</button>
-              <button id="btnRevealExport" class="btn-sm">Mostra nella cartella</button>
+              <button id="btnOpenExport" class="btn-sm">Apri file</button>
+              <button id="btnRevealExport" class="btn-sm">Cartella</button>
             </div>
           </div>
         </aside>
@@ -528,15 +638,15 @@
             <div class="source-card-title" id="compressSourceName">Nessun video selezionato</div>
             <div class="source-card-meta" id="compressSourceMeta">Scegli un file o trascinalo qui per iniziare</div>
           </div>
-          <button id="btnPickCompress" class="btn-dl">Scegli il video</button>
+          <button id="btnPickCompress" class="btn-dl">Scegli video</button>
         </div>
 
         <div class="section-title">Preset rapidi</div>
         <div class="preset-grid" id="compressPresets">
           <button class="preset-btn" data-compress-preset="max">Compressione massima<span>AV1/HEVC · file più piccolo</span></button>
-          <button class="preset-btn active" data-compress-preset="balanced">Bilanciato<span>Buona qualità, file più leggero</span></button>
-          <button class="preset-btn" data-compress-preset="quality">Alta qualità<span>HEVC, quasi identico all'originale</span></button>
-          <button class="preset-btn" data-compress-preset="social">Social 1080p<span>H.264 compatibile</span></button>
+          <button class="preset-btn active" data-compress-preset="balanced">Bilanciato<span>Buona qualità, dimensioni ridotte</span></button>
+          <button class="preset-btn" data-compress-preset="quality">Alta qualità<span>HEVC, quasi identico all’originale</span></button>
+          <button class="preset-btn" data-compress-preset="social">Social 1080p<span>Compatibile H.264</span></button>
           <button class="preset-btn" data-compress-preset="archive">Archivio<span>Tutte le tracce, MKV</span></button>
           <button class="preset-btn" data-compress-preset="gpu">GPU veloce<span>Codifica hardware</span></button>
           <button class="preset-btn" data-compress-preset="webm">WebM leggero<span>VP9 + Opus</span></button>
@@ -561,7 +671,7 @@
               <select id="compressEncoder"></select>
             </div>
             <div class="field full">
-              <div id="compressEncoderNote" class="encoder-note">Cerco gli encoder disponibili...</div>
+              <div id="compressEncoderNote" class="encoder-note">Rilevo gli encoder disponibili...</div>
             </div>
           </div>
 
@@ -572,7 +682,7 @@
                 <option value="quality" selected>Qualità costante (CRF/CQ)</option>
                 <option value="bitrate">Bitrate variabile (VBR)</option>
                 <option value="cbr">Bitrate costante (CBR)</option>
-                <option value="twopass">Due passate (bitrate)</option>
+                <option value="twopass">Due passaggi (bitrate)</option>
                 <option value="target">Dimensione obiettivo (MB)</option>
               </select>
             </div>
@@ -600,7 +710,7 @@
               </select>
             </div>
             <div class="field full">
-              <div id="compressTargetNote" class="encoder-note">Il bitrate video si calcola dalla durata per stare nella dimensione scelta.</div>
+              <div id="compressTargetNote" class="encoder-note">Il bitrate video viene calcolato dalla durata per rientrare nella dimensione scelta.</div>
             </div>
           </div>
 
@@ -623,14 +733,14 @@
           </div>
 
           <details class="advanced-box">
-            <summary>Opzioni avanzate dell'encoder</summary>
+            <summary>Opzioni avanzate dell’encoder</summary>
             <div class="settings-grid compact">
               <div class="field">
                 <label for="compressPreset">Preset di velocità</label>
                 <select id="compressPreset"></select>
               </div>
               <div class="field" id="compressTuneField">
-                <label for="compressTune">Ottimizza per</label>
+                <label for="compressTune">Tune</label>
                 <select id="compressTune"><option value="">Auto</option></select>
               </div>
               <div class="field" id="compressProfileField">
@@ -655,11 +765,11 @@
                 </select>
               </div>
               <div class="field">
-                <label for="compressPixFmt">Formato dei pixel</label>
+                <label for="compressPixFmt">Formato pixel</label>
                 <select id="compressPixFmt"><option value="auto">Auto</option></select>
               </div>
               <div class="field" id="compressKeyintField">
-                <label for="compressKeyint">Intervallo dei keyframe (GOP)</label>
+                <label for="compressKeyint">Intervallo keyframe (GOP)</label>
                 <input id="compressKeyint" type="number" min="0" step="1" value="0" placeholder="auto">
               </div>
               <div class="field" id="compressBframesField">
@@ -671,7 +781,7 @@
                 <input id="compressRefs" type="number" min="0" max="16" step="1" value="0" placeholder="auto">
               </div>
               <div class="field full" id="compressCustomField">
-                <label for="compressCustom">Parametri extra dell'encoder</label>
+                <label for="compressCustom">Parametri extra dell’encoder</label>
                 <input id="compressCustom" type="text" placeholder="es. aq-mode=3:psy-rd=1.0" spellcheck="false">
               </div>
             </div>
@@ -679,7 +789,7 @@
               <label class="toggle-item"><span class="toggle-label">Faststart MP4</span><span class="toggle"><input id="compressFaststart" type="checkbox" checked><span class="slider"></span></span></label>
               <label class="toggle-item"><span class="toggle-label">Mantieni i capitoli</span><span class="toggle"><input id="compressKeepChapters" type="checkbox" checked><span class="slider"></span></span></label>
               <label class="toggle-item"><span class="toggle-label">Mantieni i metadati</span><span class="toggle"><input id="compressKeepMetadata" type="checkbox" checked><span class="slider"></span></span></label>
-              <label class="toggle-item"><span class="toggle-label">Allegati e font MKV</span><span class="toggle"><input id="compressKeepAttachments" type="checkbox" checked><span class="slider"></span></span></label>
+              <label class="toggle-item"><span class="toggle-label">Allegati/font MKV</span><span class="toggle"><input id="compressKeepAttachments" type="checkbox" checked><span class="slider"></span></span></label>
             </div>
           </details>
         </div>
@@ -698,10 +808,10 @@
             </div>
             <div class="field">
               <label>&nbsp;</label>
-              <button id="btnCompressFullRange" class="btn-sm">Tutto il video</button>
+              <button id="btnCompressFullRange" class="btn-sm">Video intero</button>
             </div>
             <div class="field full">
-              <div id="compressRangeNote" class="encoder-note">Nessun taglio: si comprime tutto il video.</div>
+              <div id="compressRangeNote" class="encoder-note">Nessun taglio: viene compresso il video intero.</div>
             </div>
           </div>
           <div class="settings-grid compact">
@@ -746,11 +856,11 @@
               <select id="compressDeinterlace">
                 <option value="off" selected>No</option>
                 <option value="auto">Auto</option>
-                <option value="force">Forza</option>
+                <option value="force">Forzato</option>
               </select>
             </div>
             <div class="field">
-              <label for="compressDenoise">Riduci il rumore</label>
+              <label for="compressDenoise">Riduzione rumore</label>
               <select id="compressDenoise">
                 <option value="off" selected>No</option>
                 <option value="light">Leggera</option>
@@ -768,10 +878,10 @@
             </div>
           </div>
           <label class="toggle-item compact-toggle">
-            <span class="toggle-label">Non superare la risoluzione originale</span>
+            <span class="toggle-label">Non ingrandire oltre la risoluzione originale</span>
             <span class="toggle"><input id="compressNoUpscale" type="checkbox" checked><span class="slider"></span></span>
           </label>
-          <div class="section-title inner">Ritaglio manuale (px) <button id="btnDetectCrop" class="btn-sm">Trova le bande nere</button></div>
+          <div class="section-title inner">Ritaglio manuale (px) <button id="btnDetectCrop" class="btn-sm">Rileva bande nere</button></div>
           <div class="settings-grid compact crop-grid">
             <div class="field"><label for="compressCropTop">Sopra</label><input id="compressCropTop" type="number" min="0" step="2" value="0"></div>
             <div class="field"><label for="compressCropBottom">Sotto</label><input id="compressCropBottom" type="number" min="0" step="2" value="0"></div>
@@ -790,7 +900,7 @@
           </div>
           <div id="compressAudioTracks" class="track-list"><div class="muted">Nessuna traccia disponibile.</div></div>
           <label class="toggle-item compact-toggle">
-            <span class="toggle-label">Unisci le tracce in un solo mix</span>
+            <span class="toggle-label">Unisci le tracce selezionate in un unico mix</span>
             <span class="toggle"><input id="compressMerge" type="checkbox"><span class="slider"></span></span>
           </label>
           <div class="settings-grid compact">
@@ -833,7 +943,7 @@
             <span class="toggle-label">Normalizza il volume (loudnorm −16 LUFS)</span>
             <span class="toggle"><input id="compressLoudnorm" type="checkbox"><span class="slider"></span></span>
           </label>
-          <div id="compressAudioHint" class="muted">Seleziona le tracce da tenere. Attiva "Unisci le tracce" per farne una sola.</div>
+          <div id="compressAudioHint" class="muted">Seleziona le tracce da mantenere. Attiva “Unisci” per combinarle in un’unica traccia.</div>
         </div>
 
         <div class="panel-section compress-panel">
@@ -866,14 +976,14 @@
           <div id="gpuScanStatus" class="gpu-scan-status">Nessuna analisi ancora.</div>
           <div id="gpuList" class="gpu-list"></div>
           <label class="toggle-item compact-toggle">
-            <span class="toggle-label">Forza la GPU</span>
+            <span class="toggle-label">Forza la codifica su GPU</span>
             <span class="toggle"><input id="forceGpu" type="checkbox" checked><span class="slider"></span></span>
           </label>
           <label class="toggle-item compact-toggle">
-            <span class="toggle-label">Decodifica GPU (NVDEC/D3D11VA)</span>
+            <span class="toggle-label">Decodifica su GPU (NVDEC/D3D11VA)</span>
             <span class="toggle"><input id="compressHwAccel" type="checkbox" checked><span class="slider"></span></span>
           </label>
-          <div id="gpuEncoderHint" class="muted">L'analisi prova davvero quali encoder hardware si avviano sulla tua GPU.</div>
+          <div id="gpuEncoderHint" class="muted">L’analisi verifica davvero quali encoder hardware si avviano sulla tua GPU.</div>
         </div>
 
         <div class="panel-section estimate-panel">
@@ -896,7 +1006,7 @@
             <div class="muted">Scegli un video per vedere il riepilogo.</div>
           </div>
           <div class="field compress-output-field">
-            <label for="compressOutput">File finale</label>
+            <label for="compressOutput">File di destinazione</label>
             <div class="folder-row">
               <input id="compressOutput" type="text" placeholder="Scelto al salvataggio" spellcheck="false">
               <button id="btnBrowseCompressOutput" class="btn-icon" title="Sfoglia">Sfoglia</button>
@@ -909,13 +1019,13 @@
               <button class="btn-icon" data-pick-folder="compress" title="Sfoglia">Sfoglia</button>
             </div>
           </div>
-          <button id="btnStartCompress" class="btn-dl btn-compress" disabled>Comprimi il video</button>
+          <button id="btnStartCompress" class="btn-dl btn-compress" disabled>Comprimi video</button>
           <div class="progress-bar compress-bar"><div id="compressBar" class="progress-fill" style="width:0%"></div></div>
-          <div id="compressStatus" class="export-status">Pronto per comprimere.</div>
-          <button id="btnCancelCompress" class="btn-sm btn-cancel" hidden>Annulla la compressione</button>
+          <div id="compressStatus" class="export-status">Pronto per la compressione.</div>
+          <button id="btnCancelCompress" class="btn-sm btn-cancel" hidden>Annulla compressione</button>
           <div id="compressResult" class="export-result" hidden>
-            <button id="btnOpenCompress" class="btn-sm">Apri il file</button>
-            <button id="btnRevealCompress" class="btn-sm">Mostra nella cartella</button>
+            <button id="btnOpenCompress" class="btn-sm">Apri file</button>
+            <button id="btnRevealCompress" class="btn-sm">Cartella</button>
           </div>
           <div id="compressResultText" class="compress-result-text" hidden></div>
         </div>
@@ -975,7 +1085,7 @@
           <div class="panel-title">
             <h3>Accessi ai siti</h3>
           </div>
-          <p class="group-hint">Accedi per scaricare i video che un sito mostra solo a chi ha fatto il login. La sessione resta su questo computer e puoi uscire quando vuoi.</p>
+          <p class="group-hint">Accedi per scaricare i video che un sito mostra solo a chi ha fatto l’accesso. La sessione resta su questo computer e puoi uscire quando vuoi.</p>
           <div class="account-list" data-accounts-list></div>
         </div>
 
@@ -991,12 +1101,12 @@
 
         <div class="panel-section info-block">
           <div class="panel-title">
-            <h3>Motori</h3>
+            <h3>Componenti</h3>
             <button id="btnInfoCheckDeps" class="btn-sm">Controlla di nuovo</button>
           </div>
           <div id="infoDeps" class="deps-list"><div class="muted">Controllo in corso...</div></div>
           <div class="progress-bar compress-bar"><div id="depsBar" class="progress-fill" style="width:0%"></div></div>
-          <div id="depsStatus" class="export-status">yt-dlp, FFmpeg e ffprobe vengono controllati all'avvio.</div>
+          <div id="depsStatus" class="export-status">yt-dlp, FFmpeg e ffprobe vengono controllati all’avvio.</div>
         </div>
       </div>
 
@@ -1016,7 +1126,7 @@
           </div>
           <label class="inline-toggle engine-toggle">
             <input type="checkbox" id="autoUpdateEngine" checked>
-            <span>Aggiorna yt-dlp in automatico</span>
+            <span>Tieni yt-dlp aggiornato in automatico</span>
           </label>
         </div>
         <div class="panel-section">
@@ -1047,7 +1157,7 @@
       </div>
       <div class="error-actions">
         <button id="btnErrorLogin" class="btn-dl" type="button" hidden>Accedi</button>
-        <button id="btnErrorRetry" class="btn-sm" type="button" hidden>Riprova il download</button>
+        <button id="btnErrorRetry" class="btn-sm" type="button" hidden>Riprova</button>
         <button id="btnErrorUpdate" class="btn-sm" type="button" hidden>Aggiorna yt-dlp</button>
         <button id="btnErrorLog" class="btn-sm" type="button" hidden>Apri il registro</button>
         <button id="btnErrorDismiss" class="btn-sm" type="button">Chiudi</button>
@@ -1071,7 +1181,7 @@
         <span class="error-icon" aria-hidden="true">?</span>
         <div class="error-head-text">
           <span class="error-code">Conferma</span>
-          <h3 id="confirmTitle">Annullare il download?</h3>
+          <h3 id="confirmTitle">Annullare questo download?</h3>
         </div>
         <button id="btnCloseConfirm" class="btn-close" aria-label="Chiudi">×</button>
       </div>
@@ -1080,7 +1190,7 @@
       </div>
       <div class="error-actions">
         <button id="btnConfirmKeep" class="btn-dl" type="button">Continua il download</button>
-        <button id="btnConfirmCancel" class="btn-sm btn-cancel" type="button">Annulla il download</button>
+        <button id="btnConfirmCancel" class="btn-sm btn-cancel" type="button">Annulla download</button>
       </div>
     </div>
   </div>
@@ -1091,7 +1201,7 @@
         <span class="error-icon" aria-hidden="true">♪</span>
         <div class="error-head-text">
           <span class="error-code">Playlist musicale</span>
-          <h3 id="musicTitle">Playlist musicale</h3>
+          <h3 id="musicTitle">Rilevata una playlist musicale</h3>
         </div>
         <button id="btnCloseMusic" class="btn-close" aria-label="Chiudi">×</button>
       </div>
@@ -1100,7 +1210,7 @@
         <p id="musicHint" class="error-hint"></p>
       </div>
       <div class="error-actions">
-        <button id="btnMusicAudio" class="btn-dl" type="button">Usa l'audio (MP3)</button>
+        <button id="btnMusicAudio" class="btn-dl" type="button">Usa l’audio (MP3)</button>
         <button id="btnMusicVideo" class="btn-sm" type="button">Scarica come video</button>
       </div>
     </div>
@@ -1120,8 +1230,8 @@
         <span id="tourStepBadge" class="tour-step-badge">Passo 1 di 4</span>
         <button id="btnTourSkip" class="btn-close tour-skip-btn" aria-label="Chiudi la guida">×</button>
       </div>
-      <h3 id="tourCardTitle" class="tour-card-title">Incolla un link</h3>
-      <p id="tourCardDesc" class="tour-card-desc"></p>
+      <h3 id="tourCardTitle" class="tour-card-title">Incolla un link qualsiasi</h3>
+      <p id="tourCardDesc" class="tour-card-desc">Incolla qui il link di un video, una canzone o una playlist (YouTube, TikTok, Spotify, Instagram, Twitch e altri).</p>
       <div class="tour-card-footer">
         <button id="btnTourPrev" class="btn-sm" type="button">Indietro</button>
         <button id="btnTourNext" class="btn-dl btn-sm" type="button">Avanti</button>
