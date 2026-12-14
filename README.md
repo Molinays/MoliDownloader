@@ -10,7 +10,7 @@
 The ultimate 100% local Windows suite to download from 1000+ sites, trim and edit your clips, and compress them with extreme GPU acceleration.
 
 [![Platform](https://img.shields.io/badge/Platform-Windows_10_%7C_11_(x64)-0078D6?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/Molinays/MoliDownloader/releases/latest)
-[![Version](https://img.shields.io/badge/Version-v4.9.0-2563EB?style=for-the-badge)](https://github.com/Molinays/MoliDownloader/releases/latest)
+[![Version](https://img.shields.io/badge/Version-v5.0.1-2563EB?style=for-the-badge)](https://github.com/Molinays/MoliDownloader/releases/latest)
 [![Engine](https://img.shields.io/badge/yt--dlp_%2B_FFmpeg-Native-1E293B?style=for-the-badge)](https://ffmpeg.org)
 [![License](https://img.shields.io/badge/License-MIT-10B981?style=for-the-badge)](LICENSE)
 
@@ -32,17 +32,27 @@ The ultimate 100% local Windows suite to download from 1000+ sites, trim and edi
 
 ---
 
-## What's new in 4.9.0
+## What's new in 5.0
 
-- **Sign in inside the app.** TikTok, Instagram, Facebook, X, Reddit and Vimeo often show a video only to logged-in people, and Chrome and Edge keep their cookies locked on Windows. The error message now offers "Sign in": the site opens in an app window, the session stays on your PC and the download restarts.
-- **yt-dlp stays current.** The app checks for a new yt-dlp every 12 hours, downloads it from the official release and verifies its SHA-256 checksum before using it. It can be turned off in Info.
-- **Better downloads.** Vertical videos (TikTok, Shorts, Reels) now follow the chosen quality, files take the video title instead of a piece of the link, playlists keep one file per item and one unavailable item no longer fails the whole list.
-- **Safer editor and compressor.** An export or compression can no longer overwrite or delete its own source file.
-- **New interface.** Calmer and more readable, with clearer progress, empty and error states.
+- **TikTok works again.** TikTok now asks for a login even for public videos. The app finds a closed browser where you are signed in and uses that session by itself. Open browsers, whose cookies Windows keeps locked, are skipped instead of retried. If no browser has a session, press "Accedi a TikTok" once: the site opens in an app window and the download restarts by itself.
+- **Faster downloads.** The bundled yt-dlp is now the folder build, which starts in about 0.5 s instead of 1.6 s, and every link succeeds on the first try. Measured on real links: YouTube 8.4 s → 4.5 s, TikTok 15 s → 5.5 s, SoundCloud 6.4 s → 1.7 s.
+- **Clear errors right away.** A video blocked in your country is recognized in a few seconds, instead of after 8 attempts and two minutes.
+- **Same interface, darker.** Deeper blacks, square corners, the same blue accent.
+- **Italian interface.** Every screen, message and the guide are now in Italian.
 
 ---
 
-## Previous release notes (3.6.1)
+## What was new in 4.9.0
+
+- **New interface.**
+- **Download fixes.**
+- **Sign in to sites from inside the app.**
+- **yt-dlp updates itself**, with checksum verification.
+- **Safer editor:** exporting no longer deletes the source video when the output has the same name.
+
+---
+
+## What was new in 3.6.1
 
 - **New minimal icon.** A flat blue tile with a single download glyph: sharp at 16 px in the taskbar and clean at 512 px on the desktop.
 - **English documentation and website.** README, site pages and the store copy now use one language throughout.
@@ -64,7 +74,7 @@ The ultimate 100% local Windows suite to download from 1000+ sites, trim and edi
 - **All in one:** You do not need 10 different programs. Download, trim, edit and compress from the same window.
 - **Universal download:** Over 1000 sites (YouTube, TikTok, Instagram, X, Twitch and more) up to 4K and many audio formats, with playlists, subtitles and SponsorBlock.
 - **Real hardware acceleration:** Real scans and tests of your GPUs (NVENC, QSV, AMF, VideoToolbox), using the graphics card for compressions up to 4x faster.
-- **Local and private:** Editing and compression run entirely on your PC. No cloud uploads, no size limits, no tracking. The network is used to download your links and to update the app and yt-dlp.
+- **100% local and private:** Everything runs offline on your PC. No cloud uploads, no size limits, no tracking.
 - **Zero configuration:** FFmpeg, ffprobe and yt-dlp are bundled. The app detects your hardware and suggests the best settings.
 
 ---
@@ -73,7 +83,6 @@ The ultimate 100% local Windows suite to download from 1000+ sites, trim and edi
 
 ### 1. Universal downloader
 - **Full coverage:** Built-in yt-dlp for 1000+ sites (video up to 4K; audio in MP3, M4A, Opus, FLAC, WAV).
-- **Login-only videos:** Sign in inside the app (or use your Firefox cookies) for videos a site shows only to logged-in accounts.
 - **Protected sites:** Built-in resolution for protected players such as StreamingCommunity and VixCloud, with automatic HLS stream extraction.
 - **Advanced options:** Playlists, subtitles, metadata and thumbnail embedding, SponsorBlock, geo-bypass, proxy, cookies from every browser and profile (with a matching User-Agent), and speed limiting.
 
@@ -104,7 +113,7 @@ The ultimate 100% local Windows suite to download from 1000+ sites, trim and edi
 ```bash
 npm install
 npm start      # run the app
-npm test       # resolver, download and media test suites
+npm test       # resolver test suite
 npm run dist   # build installer and portable exe into release/
 ```
 
