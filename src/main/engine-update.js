@@ -69,9 +69,30 @@ async function downloadVerified({ version, asset, destination, onProgress, fetch
   return destination;
 }
 
+/**
+ * Estrae uno zip gia` verificato in `folder`. Su Windows 10/11 c'e` sempre
+ * tar.exe (bsdtar) in System32, che legge anche gli zip.
+ */
+function extractZip(archive, folder) {
+  const path = require('path');
+  const { execFile } = require('child_process');
+  fs.mkdirSync(folder, { recursive: true });
+  const tar =
+    process.platform === 'win32'
+      ? path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'tar.exe')
+      : 'tar';
+  return new Promise((resolve, reject) => {
+    execFile(tar, ['-xf', archive, '-C', folder], { windowsHide: true, timeout: 120000 }, (error) => {
+      if (error) reject(new Error(`Could not extract the yt-dlp archive: ${error.message}`));
+      else resolve(folder);
+    });
+  });
+}
+
 module.exports = {
   RELEASES,
   latestVersion,
   parseChecksum,
   downloadVerified,
+  extractZip,
 };

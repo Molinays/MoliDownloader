@@ -88,6 +88,8 @@ test('errori reali di yt-dlp riconosciuti', () => {
     "Unable to download webpage: Failed to resolve 'example.invalid' (getaddrinfo failed)": 'network',
     '[x] 1: This video is DRM protected': 'drm',
     '[twitter] 1: No video could be found in this tweet': 'novideo',
+    // TikTok: un post bloccato nel paese, non un blocco dell'app: inutile riprovare.
+    '[TikTok] 1: Your IP address is blocked from accessing this post': 'geo',
   };
   for (const [message, expected] of Object.entries(cases)) assert.strictEqual(kind(message), expected, message);
   assert.strictEqual(errors.explain('login required', { url: 'https://vm.tiktok.com/x' }).account, 'tiktok');
@@ -101,11 +103,19 @@ test('tentativi di ripiego coerenti con la causa', () => {
       .map((item) => item.key);
   assert.deepStrictEqual(keys('https://www.youtube.com/watch?v=x', 'removed'), []);
   assert.deepStrictEqual(keys('https://www.youtube.com/watch?v=x', 'network'), ['again']);
-  assert.deepStrictEqual(keys('https://www.tiktok.com/@a/video/1', 'login'), [
-    'tiktok-api',
-    'cookies:firefox:a',
-    'tiktok-page',
-  ]);
+  // Sul muro di login di TikTok la pagina nel browser interno non serve.
+  assert.deepStrictEqual(keys('https://www.tiktok.com/@a/video/1', 'login'), ['tiktok-api', 'cookies:firefox:a']);
+  assert.deepStrictEqual(keys('https://www.tiktok.com/@a/video/1', 'unknown'), ['tiktok-api', 'cookies:firefox:a', 'tiktok-page']);
+  // Browser aperto (database bloccato) e profili senza sessione: saltati.
+  const more = [
+    { value: 'brave:Default', label: 'Brave', locked: true },
+    { value: 'chrome:Profile 3', label: 'Chrome 3' },
+    { value: 'chrome:Profile 2', label: 'Chrome 2' },
+  ];
+  assert.deepStrictEqual(
+    keys('https://www.tiktok.com/@a/video/1', 'login', { cookieSources: more, signedOut: ['chrome:Profile 3'] }),
+    ['tiktok-api', 'cookies:chrome:Profile 2'],
+  );
   assert.deepStrictEqual(keys('https://vimeo.com/76979871', 'login'), ['vimeo-player', 'cookies:firefox:a']);
   assert.deepStrictEqual(keys('https://sito.example/v', 'unsupported'), ['page']);
   assert.strictEqual(keys('https://www.instagram.com/reel/x', 'login', { usedAccount: true })[0], 'anonymous');

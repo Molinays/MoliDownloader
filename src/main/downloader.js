@@ -131,6 +131,9 @@ function publicJob(job) {
     linkKind: job.linkKind || '',
     source: job.source || '',
     resolvedFrom: job.resolvedFrom || '',
+    thumb: job.thumb || '',
+    aspect: job.aspect || 0,
+    site: job.site || '',
     createdAt: job.createdAt,
     startedAt: job.startedAt,
     finishedAt: job.finishedAt,
@@ -243,14 +246,46 @@ function parseClock(clock) {
 }
 
 const PHASES = [
-  ['[Merger]', 'Merging video and audio…'],
-  ['[ExtractAudio]', 'Converting audio…'],
-  ['[EmbedThumbnail]', 'Adding cover art…'],
-  ['[Metadata]', 'Writing file info…'],
-  ['[SponsorBlock]', 'Checking sponsor segments…'],
-  ['[ModifyChapters]', 'Removing sponsor segments…'],
-  ['[EmbedSubtitle]', 'Embedding subtitles…'],
+  ['[Merger]', 'Unisco video e audio…'],
+  ['[ExtractAudio]', 'Converto l’audio…'],
+  ['[EmbedThumbnail]', 'Aggiungo la copertina…'],
+  ['[Metadata]', 'Scrivo le informazioni del file…'],
+  ['[SponsorBlock]', 'Cerco i segmenti sponsor…'],
+  ['[ModifyChapters]', 'Tolgo i segmenti sponsor…'],
+  ['[EmbedSubtitle]', 'Inserisco i sottotitoli…'],
 ];
+
+/** Cartella delle miniature della coda (temporanea, svuotata all'avvio). */
+function thumbsDir() {
+  return path.join(os.tmpdir(), 'molidowloader-thumbs');
+}
+
+/**
+ * Scarica la copertina per la coda. Non blocca nulla: se il sito la rifiuta
+ * la scheda resta con il riquadro colorato.
+ */
+async function fetchThumb(job) {
+  try {
+    const url = new URL(job.thumbUrl);
+    const response = await fetch(url, {
+      signal: AbortSignal.timeout(10000),
+      headers: { 'user-agent': resolver.UA || 'Mozilla/5.0', referer: `${new URL(job.url).origin}/` },
+    });
+    if (!response.ok) return;
+    const type = String(response.headers.get('content-type') || '');
+    if (!/^image\/(?:jpeg|png|webp|gif|avif)/i.test(type)) return;
+    const buffer = Buffer.from(await response.arrayBuffer());
+    if (!buffer.length || buffer.length > 8 * 1024 * 1024) return;
+    const ext = (type.match(/image\/(\w+)/) || [])[1] || 'jpg';
+    fs.mkdirSync(thumbsDir(), { recursive: true });
+    const file = path.join(thumbsDir(), `${job.id}.${ext}`);
+    fs.writeFileSync(file, buffer);
+    job.thumb = toFileUrl(file);
+    emit(job, true);
+  } catch {
+    /* miniatura facoltativa */
+  }
+}
 
 function handleLine(job, rawLine) {
   const line = rawLine.replace(/\x1b\[[0-9;]*m/g, '').trimEnd();
@@ -270,6 +305,23 @@ function handleLine(job, rawLine) {
     return;
   }
 
+  if (line.startsWith('THUMB|')) {
+    // Copertina e formato del video: la coda mostra la miniatura con le
+    // proporzioni vere (verticale per TikTok e Shorts). Solo la prima voce.
+    const [, width, height, site, ...urlParts] = line.split('|');
+    const w = parseInt(width, 10);
+    const h = parseInt(height, 10);
+    if (w > 0 && h > 0 && !job.aspect) job.aspect = Math.round((w / h) * 1000) / 1000;
+    if (site && !/^(?:NA|None)$/i.test(site) && !job.site) job.site = site.trim();
+    const url = urlParts.join('|').trim();
+    if (/^https?:\/\//i.test(url) && !job.thumbUrl) {
+      job.thumbUrl = url;
+      fetchThumb(job);
+    }
+    emit(job, true);
+    return;
+  }
+
   if (line.startsWith('PLAYLIST|')) {
     // Il nome sta in fondo: puo` contenere a sua volta il carattere "|".
     const [, totalRaw, ...nameRaw] = line.split('|');
@@ -281,7 +333,7 @@ function handleLine(job, rawLine) {
       job.playlist = safeFileName(name).slice(0, 90) || job.playlist;
       job.playlistTotal = total;
       job.playlistKind = job.playlistKind || 'link';
-      job.note = `Playlist detected · ${total} items`;
+      job.note = `Playlist · ${total} elementi`;
       emit(job, true);
     }
     return;
@@ -293,7 +345,7 @@ function handleLine(job, rawLine) {
     const index = parseInt(indexRaw, 10);
     const total = parseInt(totalRaw, 10);
     if (Number.isFinite(index) && Number.isFinite(total) && total > 1) {
-      const label = job.playlist ? 'Playlist' : 'Item';
+      const label = job.playlist ? 'Playlist' : 'Elemento';
       job.note = `${label} ${index}/${total}${titleRaw ? ` · ${titleRaw.trim().slice(0, 80)}` : ''}`;
       emit(job, true);
     }
@@ -417,6 +469,8 @@ function buildArgs(url, settings, ytdlpPath, ffmpegDir, jsRuntime, extra = {}) {
     'before_dl:ITEM|%(playlist_index)s|%(n_entries)s|%(title)s',
     '--print',
     'before_dl:TITLE|%(title)s',
+    '--print',
+    'before_dl:THUMB|%(width)s|%(height)s|%(extractor_key)s|%(thumbnail)s',
     '--print',
     // )j = stringa JSON: su Windows la console altrimenti perde emoji e
     // caratteri accentati nel percorso, e il file non viene registrato.
@@ -716,9 +770,9 @@ function optionalPart(message) {
 }
 
 const PART_WARNINGS = {
-  subtitles: 'Saved without subtitles: the site refused them.',
-  sponsorblock: 'Saved with sponsor segments: SponsorBlock did not answer.',
-  extras: 'Saved without cover art and file info: they could not be added.',
+  subtitles: 'Salvato senza sottotitoli: il sito non li ha forniti.',
+  sponsorblock: 'Salvato con i segmenti sponsor: SponsorBlock non ha risposto.',
+  extras: 'Salvato senza copertina e informazioni: non è stato possibile aggiungerle.',
 };
 
 /** Player pubblico di Vimeo, che non chiede l'accesso come la pagina normale. */
@@ -733,36 +787,44 @@ function vimeoPlayerUrl(rawUrl) {
  * non ancora provata e` la prossima; un elenco vuoto significa fermarsi.
  */
 function fallbackStrategies(context) {
-  const { url, kind, auto, cookieFallback, chosen, usedAccount, cookieSources = [] } = context;
+  const { url, kind, auto, cookieFallback, chosen, usedAccount, cookieSources = [], signedOut = [] } = context;
   const list = [];
   if (!auto || FINAL_KINDS.has(kind)) return list;
-  if (kind === 'network') return [{ key: 'again', label: 'trying again', wait: 3000 }];
+  if (kind === 'network') return [{ key: 'again', label: 'di nuovo', wait: 3000 }];
 
   const isTikTok = tiktok.isTikTok(url);
   const gated = isLoginGated(url);
-  const anonymous = { key: 'anonymous', label: usedAccount ? 'without your account' : 'without cookies', noCookies: true };
+  const anonymous = { key: 'anonymous', label: usedAccount ? 'senza il tuo account' : 'senza accesso', noCookies: true };
 
   if (usedAccount) list.push(anonymous);
-  if (isTikTok) list.push({ key: 'tiktok-api', label: 'TikTok public player', tiktok: true });
+  if (isTikTok) list.push({ key: 'tiktok-api', label: 'player pubblico di TikTok', tiktok: true });
   const player = vimeoPlayerUrl(url);
-  if (player) list.push({ key: 'vimeo-player', label: 'Vimeo embedded player', url: player, noCookies: true });
+  if (player) list.push({ key: 'vimeo-player', label: 'player incorporato di Vimeo', url: player, noCookies: true });
   if (kind === 'blocked' && !isTikTok) {
-    list.push({ key: 'impersonate', label: 'connecting as a regular browser', impersonate: true });
+    list.push({ key: 'impersonate', label: 'come un browser normale', impersonate: true });
   }
 
   const wantsSession = LOGIN_KINDS.has(kind) || (gated && ENGINE_KINDS.has(kind));
   if (cookieFallback && wantsSession) {
-    for (const source of cookieSources.filter((item) => item.value !== chosen).slice(0, MAX_COOKIE_SOURCES)) {
-      list.push({ key: `cookies:${source.value}`, label: `cookies from ${source.label}`, cookies: source.value, ua: source.ua });
+    // Un browser aperto tiene bloccato il database (yt-dlp fallirebbe subito) e
+    // un profilo senza la sessione del sito non cambia la risposta: si saltano.
+    const skip = new Set(signedOut);
+    const usable = cookieSources.filter((item) => item.value !== chosen && !item.locked && !skip.has(item.value));
+    for (const source of usable.slice(0, MAX_COOKIE_SOURCES)) {
+      list.push({ key: `cookies:${source.value}`, label: `accesso da ${source.label}`, cookies: source.value, ua: source.ua });
     }
   }
   if (chosen && !usedAccount) list.push(anonymous);
 
-  if (isTikTok) list.push({ key: 'tiktok-page', label: 'TikTok player', resolve: true });
+  // Senza sessione TikTok rimanda alla pagina di accesso anche nel browser
+  // interno: aprirla costerebbe un minuto e mezzo per niente.
+  if (isTikTok) {
+    if (!LOGIN_KINDS.has(kind)) list.push({ key: 'tiktok-page', label: 'player di TikTok', resolve: true });
+  }
   // La ricerca nella pagina serve ai siti sconosciuti: sui grandi siti
   // troverebbe solo la schermata di accesso.
   else if (!gated && ENGINE_KINDS.has(kind)) {
-    list.push({ key: 'page', label: 'searching for the video in the page', resolve: true });
+    list.push({ key: 'page', label: 'cerco il video nella pagina', resolve: true });
   }
   return list;
 }
@@ -782,7 +844,7 @@ async function runJob(job) {
     const tools = await binaries.ensureToolLinks();
     let ytdlp = binaries.getBinaries().ytdlp;
     if (!ytdlp.path) {
-      throw new Error('yt-dlp not found. Update the binaries from Settings.');
+      throw new Error('yt-dlp non trovato: aggiornalo da Altre opzioni › Motore.');
     }
 
     const settings = job.settings || {};
@@ -807,22 +869,48 @@ async function runJob(job) {
     // Rilegge i profili a ogni job: se un browser e` stato chiuso nel frattempo
     // il suo database torna leggibile.
     const cookieSources = canCookies ? browsers.cookieSources(true) : [];
+    const busyBrowsers = new Set();
 
-    const baseStrategy = {
-      key: 'base',
-      label: chosen ? `cookies from ${chosen}` : 'selected settings',
-      cookies: chosen,
-      ua: chosen ? browsers.userAgentFor(chosen) : null,
-    };
+    // Il browser scelto e` aperto: il suo database dei cookie e` bloccato e
+    // yt-dlp fallirebbe prima ancora di contattare il sito. Si salta subito.
+    const chosenLocked = Boolean(chosen) && browsers.isLocked(chosen);
+    if (chosenLocked) {
+      busyBrowsers.add(chosen.split(':')[0]);
+      addLog(job, `[app] ${chosen} is open, its cookies are locked: skipping them.`);
+    }
+    // Per i siti con login: quali profili hanno davvero una sessione valida.
+    const sessions =
+      site && !usedAccount && (canCookies || chosen) ? browsers.sessionSources(site) : null;
+    const signedIn = sessions ? sessions.signedIn.filter((item) => !item.locked) : [];
+    const signedOut = sessions ? sessions.signedOut.map((item) => item.value) : [];
+    const chosenSignedOut = Boolean(chosen) && signedOut.includes(chosen);
+
+    let baseStrategy;
+    if (chosen && !chosenLocked && !(chosenSignedOut && signedIn.length)) {
+      baseStrategy = {
+        key: 'base',
+        label: `accesso da ${chosen}`,
+        cookies: chosen,
+        ua: browsers.userAgentFor(chosen),
+      };
+    } else if (signedIn.length && (canCookies || chosen)) {
+      const source = signedIn[0];
+      addLog(job, `[app] Using your ${site.label} login from ${source.label}.`);
+      baseStrategy = { key: `cookies:${source.value}`, label: `accesso da ${source.label}`, cookies: source.value, ua: source.ua };
+    } else {
+      baseStrategy = chosen
+        ? { key: 'anonymous', label: 'senza accesso', noCookies: true }
+        : { key: 'base', label: 'impostazioni scelte' };
+    }
     const firstStrategy = usedAccount
-      ? { key: 'account', label: `your ${site.label} account`, account: true }
+      ? { key: 'account', label: `il tuo account ${site.label}`, account: true }
       : baseStrategy;
     // Twitch: per alcune VOD il manifest dichiara la sola traccia audio. La
     // rendition chunked dello stesso CDN contiene video e audio.
     const twitchVod = twitch.videoId(job.url);
     let strategy =
       twitchVod && settings.format !== 'audio'
-        ? { key: 'twitch', label: 'Twitch full video stream', twitch: true }
+        ? { key: 'twitch', label: 'flusso video completo di Twitch', twitch: true }
         : firstStrategy;
 
     let failure = '';
@@ -833,7 +921,6 @@ async function runJob(job) {
     const tried = new Set();
     const drop = new Set();
     const lockedProfiles = new Set();
-    const busyBrowsers = new Set();
 
     const nextStrategy = () => {
       if (strategy.key === 'twitch') return firstStrategy;
@@ -845,13 +932,14 @@ async function runJob(job) {
         chosen,
         usedAccount,
         cookieSources,
+        signedOut,
       });
       return options.find((option) => !tried.has(option.key) && !lockedProfiles.has(option.cookies)) || null;
     };
 
     while (strategy && !job.cancelled) {
       if (tried.size) {
-        job.note = `Trying: ${strategy.label}`;
+        job.note = `Nuovo tentativo: ${strategy.label}`;
         job.progress = 0;
         job.speed = '';
         job.eta = '';
@@ -884,7 +972,7 @@ async function runJob(job) {
             found = await resolver.resolveAuto(job.url, log);
           }
           if (!found || !found.url) {
-            throw new Error('No video found on the page: the site does not expose a downloadable stream.');
+            throw new Error('Nessun video trovato nella pagina: il sito non espone un flusso scaricabile.');
           }
           attemptUrl = found.url;
           attemptExtra = {
@@ -952,14 +1040,14 @@ async function runJob(job) {
               }
             }
             job.files = [];
-            failure = 'Twitch is still processing this video: only audio is available right now. Try again in a few minutes.';
+            failure = 'Twitch sta ancora elaborando questo video: per ora c’è solo l’audio. Riprova tra qualche minuto.';
             mainFailure = failure;
             mainKind = 'twitchProcessing';
             addLog(job, `[app] ${failure}`);
             strategy = nextStrategy();
             continue;
           }
-          if (!anyVideo) job.warning = 'The site only offered an audio track for this link.';
+          if (!anyVideo) job.warning = 'Il sito ha fornito solo l’audio per questo link.';
         }
 
         job.status = 'done';
@@ -967,7 +1055,7 @@ async function runJob(job) {
         job.eta = '';
         job.note = '';
         if (partial) {
-          job.warning = `${job.files.length} saved, ${errorCount || 'some'} could not be downloaded (see the log).`;
+          job.warning = `${job.files.length} salvati, ${errorCount || 'alcuni'} non scaricabili (vedi il registro).`;
         } else if (drop.size) {
           job.warning = PART_WARNINGS[[...drop][0]];
         }
@@ -1002,7 +1090,7 @@ async function runJob(job) {
       // una volta, e se c'e` si ricomincia da capo.
       if (!engineChecked && ENGINE_KINDS.has(kind) && prefs.get().autoUpdateEngine) {
         engineChecked = true;
-        job.note = 'Checking for a newer download engine…';
+        job.note = 'Cerco una versione più nuova del motore…';
         emit(job, true);
         const update = await binaries.autoUpdateYtDlp(30 * 60 * 1000).catch((error) => {
           addLog(job, `[app] Engine update failed: ${error.message}`);
@@ -1029,12 +1117,12 @@ async function runJob(job) {
       let message = mainFailure || failure || 'Download failed.';
       // I link dei player scadono: il messaggio aiuta a rifare la risoluzione.
       if (job.resolvedFrom && /\b(?:403|401)\b|forbidden|expired/i.test(message)) {
-        message = `${message} — The player link may have expired: try resolving it from the site again.`;
+        message = `${message} — Il link del player potrebbe essere scaduto: riprova dal link del sito.`;
       }
       job.errorInfo = errors.explain(message, { url: job.url, title: job.title });
       if (busyBrowsers.size) {
         const names = [...busyBrowsers].map((id) => BROWSER_NAMES[id] || id).join(', ');
-        message += ` ${names} was open, so its cookie database was locked.`;
+        message += ` ${names} era aperto, quindi i suoi accessi non erano leggibili: chiudilo e riprova.`;
       }
       job.error = message;
     }
@@ -1130,8 +1218,8 @@ async function start(payload) {
     }
   }
 
-  if (!valid.length) throw new Error('Enter at least one valid link (http/https).');
-  if (valid.length > 20) throw new Error('Maximum 20 links at a time.');
+  if (!valid.length) throw new Error('Incolla almeno un link valido (http/https).');
+  if (valid.length > 20) throw new Error('Al massimo 20 link alla volta.');
 
   const created = [];
   const add = (data) => created.push(publicJob(createJob({ settings, ...data })));
@@ -1154,7 +1242,7 @@ async function start(payload) {
           url: track.url || url,
           target: spotify.searchQuery(track),
           title: [track.artists, track.title].filter(Boolean).join(' - '),
-          note: single ? 'Spotify · track' : `Playlist detected · ${expanded.tracks.length} tracks`,
+          note: single ? 'Spotify · brano' : `Playlist · ${expanded.tracks.length} brani`,
           playlist: single ? '' : expanded.title,
           playlistKind: single ? '' : expanded.type,
           playlistTotal: single ? 1 : expanded.tracks.length,
@@ -1175,12 +1263,12 @@ async function start(payload) {
     const wantsPlaylist =
       playlistLink ||
       (Boolean(settings.playlist) && (info.hasPlaylist || info.kind === 'channel'));
-    const serviceLabel = info.serviceLabel || info.host || 'Site';
+    const serviceLabel = info.serviceLabel || info.host || 'Sito';
     add({
       url,
       settings: wantsPlaylist ? { ...settings, playlist: true } : settings,
-      note: wantsPlaylist ? `Playlist detected · ${serviceLabel}` : '',
-      playlist: wantsPlaylist ? info.playlistLabel || `${serviceLabel} playlist` : '',
+      note: wantsPlaylist ? `Playlist · ${serviceLabel}` : '',
+      playlist: wantsPlaylist ? info.playlistLabel || `Playlist ${serviceLabel}` : '',
       playlistKind: wantsPlaylist ? 'link' : '',
       playlistFolder: wantsPlaylist ? 'auto' : '',
       linkKind: info.kind,
@@ -1197,7 +1285,7 @@ async function start(payload) {
  */
 function retry(id) {
   const old = jobs.get(id);
-  if (!old) throw new Error('Download not found');
+  if (!old) throw new Error('Download non trovato');
   if (!['error', 'cancelled'].includes(old.status)) return [publicJob(old)];
   jobs.delete(id);
   const job = createJob({
@@ -1211,7 +1299,7 @@ function retry(id) {
 
 function cancel(id) {
   const job = jobs.get(id);
-  if (!job) throw new Error('Download not found');
+  if (!job) throw new Error('Download non trovato');
   if (!['queued', 'running'].includes(job.status)) return publicJob(job);
   job.cancelled = true;
   if (job.proc) killTree(job.proc);

@@ -10,78 +10,78 @@ const isWin = process.platform === 'win32';
 const isMac = process.platform === 'darwin';
 
 const X264_PRESETS = [
-  { value: 'ultrafast', label: 'Ultrafast' },
-  { value: 'superfast', label: 'Superfast' },
-  { value: 'veryfast', label: 'Very fast' },
-  { value: 'faster', label: 'Faster' },
-  { value: 'fast', label: 'Fast' },
-  { value: 'medium', label: 'Medium (default)' },
-  { value: 'slow', label: 'Slow' },
-  { value: 'slower', label: 'Slower' },
-  { value: 'veryslow', label: 'Very slow' },
-  { value: 'placebo', label: 'Placebo (lentissimo)' },
+  { value: 'ultrafast', label: 'Ultraveloce' },
+  { value: 'superfast', label: 'Velocissimo' },
+  { value: 'veryfast', label: 'Molto veloce' },
+  { value: 'faster', label: 'Più veloce' },
+  { value: 'fast', label: 'Veloce' },
+  { value: 'medium', label: 'Medio (predefinito)' },
+  { value: 'slow', label: 'Lento' },
+  { value: 'slower', label: 'Più lento' },
+  { value: 'veryslow', label: 'Lentissimo' },
+  { value: 'placebo', label: 'Placebo (estremamente lento)' },
 ];
 
 const AOM_PRESETS = [
-  { value: '0', label: '0 · maximum quality' },
+  { value: '0', label: '0 · qualità massima' },
   { value: '1', label: '1' },
   { value: '2', label: '2' },
   { value: '3', label: '3' },
   { value: '4', label: '4' },
   { value: '5', label: '5' },
-  { value: '6', label: '6 · balanced' },
+  { value: '6', label: '6 · bilanciato' },
   { value: '7', label: '7' },
-  { value: '8', label: '8 · maximum speed' },
+  { value: '8', label: '8 · velocità massima' },
 ];
 
 const VP9_PRESETS = [
-  { value: '0', label: '0 · maximum quality' },
+  { value: '0', label: '0 · qualità massima' },
   { value: '1', label: '1' },
-  { value: '2', label: '2 · balanced' },
+  { value: '2', label: '2 · bilanciato' },
   { value: '3', label: '3' },
   { value: '4', label: '4' },
   { value: '5', label: '5' },
-  { value: '6', label: '6 · fast' },
+  { value: '6', label: '6 · veloce' },
   { value: '7', label: '7' },
-  { value: '8', label: '8 · maximum speed' },
+  { value: '8', label: '8 · velocità massima' },
 ];
 
 const NVENC_PRESETS = [
-  { value: 'p1', label: 'P1 · maximum speed' },
+  { value: 'p1', label: 'P1 · velocità massima' },
   { value: 'p2', label: 'P2' },
   { value: 'p3', label: 'P3' },
-  { value: 'p4', label: 'P4 · fast' },
-  { value: 'p5', label: 'P5 · balanced' },
-  { value: 'p6', label: 'P6 · quality' },
-  { value: 'p7', label: 'P7 · maximum quality' },
+  { value: 'p4', label: 'P4 · veloce' },
+  { value: 'p5', label: 'P5 · bilanciato' },
+  { value: 'p6', label: 'P6 · qualità' },
+  { value: 'p7', label: 'P7 · qualità massima' },
 ];
 
 const QSV_PRESETS = [
-  { value: 'veryfast', label: 'Very fast' },
-  { value: 'faster', label: 'Faster' },
-  { value: 'fast', label: 'Fast' },
-  { value: 'medium', label: 'Medium' },
-  { value: 'slow', label: 'Slow' },
-  { value: 'slower', label: 'Slower' },
-  { value: 'veryslow', label: 'Very slow' },
+  { value: 'veryfast', label: 'Molto veloce' },
+  { value: 'faster', label: 'Più veloce' },
+  { value: 'fast', label: 'Veloce' },
+  { value: 'medium', label: 'Medio' },
+  { value: 'slow', label: 'Lento' },
+  { value: 'slower', label: 'Più lento' },
+  { value: 'veryslow', label: 'Lentissimo' },
 ];
 
 const AMF_H264_PRESETS = [
-  { value: '0', label: 'Speed' },
-  { value: '1', label: 'Balanced' },
-  { value: '2', label: 'Quality' },
+  { value: '0', label: 'Velocità' },
+  { value: '1', label: 'Bilanciato' },
+  { value: '2', label: 'Qualità' },
 ];
 
 const AMF_HEVC_PRESETS = [
-  { value: '0', label: 'Speed' },
-  { value: '5', label: 'Balanced' },
-  { value: '10', label: 'Quality' },
+  { value: '0', label: 'Velocità' },
+  { value: '5', label: 'Bilanciato' },
+  { value: '10', label: 'Qualità' },
 ];
 
 const AMF_AV1_PRESETS = [
-  { value: '0', label: 'Speed' },
-  { value: '50', label: 'Balanced' },
-  { value: '100', label: 'Quality' },
+  { value: '0', label: 'Velocità' },
+  { value: '50', label: 'Bilanciato' },
+  { value: '100', label: 'Qualità' },
 ];
 
 const LEVELS = ['auto', '3.0', '3.1', '4.0', '4.1', '4.2', '5.0', '5.1', '5.2', '6.0', '6.1', '6.2'];
@@ -123,7 +123,7 @@ const VIDEO_ENCODERS = [
   },
   {
     id: 'libaom-av1',
-    label: 'AV1 · libaom (software, slow)',
+    label: 'AV1 · libaom (software, lento)',
     short: 'AV1 libaom',
     family: 'aom',
     codec: 'av1',
@@ -222,7 +222,7 @@ const VIDEO_ENCODERS = [
     defaultPreset: 'medium',
     tunes: [],
     profiles: ['auto', 'main', 'main10'],
-    quality: { min: 1, max: 51, step: 1, default: 24, label: 'Quality' },
+    quality: { min: 1, max: 51, step: 1, default: 24, label: 'Qualità' },
     twoPass: false,
     customParam: null,
     pixelFormats: ['auto', 'nv12', 'p010le'],
@@ -240,7 +240,7 @@ const VIDEO_ENCODERS = [
     defaultPreset: 'medium',
     tunes: [],
     profiles: ['auto', 'baseline', 'main', 'high'],
-    quality: { min: 1, max: 51, step: 1, default: 23, label: 'Quality' },
+    quality: { min: 1, max: 51, step: 1, default: 23, label: 'Qualità' },
     twoPass: false,
     customParam: null,
     pixelFormats: ['auto', 'nv12', 'yuv420p'],
@@ -258,7 +258,7 @@ const VIDEO_ENCODERS = [
     defaultPreset: 'medium',
     tunes: [],
     profiles: ['auto', 'main'],
-    quality: { min: 1, max: 51, step: 1, default: 26, label: 'Quality' },
+    quality: { min: 1, max: 51, step: 1, default: 26, label: 'Qualità' },
     twoPass: false,
     customParam: null,
     pixelFormats: ['auto', 'nv12', 'p010le'],
@@ -330,7 +330,7 @@ const VIDEO_ENCODERS = [
     defaultPreset: '',
     tunes: [],
     profiles: ['auto', 'main', 'main10'],
-    quality: { min: 0, max: 100, step: 1, default: 65, label: 'Quality' },
+    quality: { min: 0, max: 100, step: 1, default: 65, label: 'Qualità' },
     twoPass: false,
     customParam: null,
     pixelFormats: ['auto', 'yuv420p', 'p010le'],
@@ -348,7 +348,7 @@ const VIDEO_ENCODERS = [
     defaultPreset: '',
     tunes: [],
     profiles: ['auto', 'baseline', 'main', 'high'],
-    quality: { min: 0, max: 100, step: 1, default: 65, label: 'Quality' },
+    quality: { min: 0, max: 100, step: 1, default: 65, label: 'Qualità' },
     twoPass: false,
     customParam: null,
     pixelFormats: ['auto', 'yuv420p'],
@@ -391,7 +391,7 @@ const AUDIO_CODECS = [
   },
   {
     id: 'flac',
-    label: 'FLAC (lossless)',
+    label: 'FLAC (senza perdita)',
     containers: ['mkv'],
     lossy: false,
     defaultBitrate: 0,
@@ -407,7 +407,7 @@ const AUDIO_CODECS = [
   },
   {
     id: 'copy',
-    label: 'Copy (passthrough)',
+    label: 'Copia (senza ricodifica)',
     containers: ['mp4', 'mkv'],
     lossy: false,
     defaultBitrate: 0,
@@ -416,8 +416,8 @@ const AUDIO_CODECS = [
 ];
 
 const CONTAINERS = [
-  { id: 'mp4', label: 'MP4 · maximum compatibility', extension: 'mp4' },
-  { id: 'mkv', label: 'MKV · all tracks and formats', extension: 'mkv' },
+  { id: 'mp4', label: 'MP4 · massima compatibilità', extension: 'mp4' },
+  { id: 'mkv', label: 'MKV · tutte le tracce e i formati', extension: 'mkv' },
   { id: 'webm', label: 'WebM · VP9/AV1 + Opus', extension: 'webm' },
 ];
 

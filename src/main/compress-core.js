@@ -119,11 +119,11 @@ function isForced(stream) {
 function probeSource(ffprobePath, filePath) {
   return new Promise((resolve, reject) => {
     if (!ffprobePath) {
-      reject(new Error('ffprobe not found'));
+      reject(new Error('ffprobe non trovato'));
       return;
     }
     if (!filePath || !fs.existsSync(filePath)) {
-      reject(new Error(`File not found: ${filePath || '(empty)'}`));
+      reject(new Error(`File non trovato: ${filePath || '(vuoto)'}`));
       return;
     }
     const child = spawn(
@@ -151,7 +151,7 @@ function probeSource(ffprobePath, filePath) {
     child.on('error', reject);
     child.on('close', (code) => {
       if (code !== 0) {
-        reject(new Error(stderr.trim() || `ffprobe returned ${code}`));
+        reject(new Error(stderr.trim() || `ffprobe è uscito con codice ${code}`));
         return;
       }
       try {
@@ -346,8 +346,8 @@ function buildVideoFilters(source, options, burnTrack) {
   const right = safeInt(crop.right, 0, 10000, 0);
   if (top || bottom || left || right) {
     const video = source.videoTracks[0] || {};
-    if (video.width && left + right >= video.width) throw new Error('Horizontal crop is too large for this video');
-    if (video.height && top + bottom >= video.height) throw new Error('Vertical crop is too large for this video');
+    if (video.width && left + right >= video.width) throw new Error('Il ritaglio orizzontale è troppo grande per questo video');
+    if (video.height && top + bottom >= video.height) throw new Error('Il ritaglio verticale è troppo grande per questo video');
     filters.push(`crop=iw-${left + right}:ih-${top + bottom}:${left}:${top}`);
     filters.push('scale=trunc(iw/2)*2:trunc(ih/2)*2');
   }
@@ -407,7 +407,7 @@ function addRateControl(args, encoder, options) {
     return mode;
   }
 
-  if (!bitrate) throw new Error('Enter a valid video bitrate');
+  if (!bitrate) throw new Error('Inserisci un bitrate video valido');
   const rate = `${bitrate}k`;
   const max = maxrate ? `${maxrate}k` : '';
   const buffer = bufsize ? `${bufsize}k` : '';
@@ -438,7 +438,7 @@ function addRateControl(args, encoder, options) {
   }
 
   if (mode === 'twopass' && !encoder.twoPass) {
-    throw new Error('This encoder does not support two-pass');
+    throw new Error('Questo encoder non supporta le due passate');
   }
   return mode;
 }
@@ -453,9 +453,9 @@ function resolvePixelFormat(encoder, videoTrack, requested) {
 }
 
 function buildVideoArgs(encoderId, options) {
-  if (!VIDEO_ENCODER_IDS.has(encoderId)) throw new Error(`Invalid video encoder: ${encoderId}`);
+  if (!VIDEO_ENCODER_IDS.has(encoderId)) throw new Error(`Encoder video non valido: ${encoderId}`);
   const encoder = require('./hardware').encoderById(encoderId);
-  if (!encoder) throw new Error(`Unsupported video encoder: ${encoderId}`);
+  if (!encoder) throw new Error(`Encoder video non supportato: ${encoderId}`);
 
   const args = ['-c:v', encoderId];
   let preset = safeString(options.preset, 32);
@@ -517,10 +517,10 @@ function buildAudioSelection(source, options, container) {
   if (!tracks.length) return { tracks: [], merge: false, codec: 'copy', warnings: [] };
   if (merge && codec === 'copy') codec = 'aac';
   if (!audioCodecSupported(codec, container)) {
-    throw new Error(`Audio codec "${codec}" is not compatible with ${container.toUpperCase()}`);
+    throw new Error(`Il codec audio "${codec}" non è compatibile con ${container.toUpperCase()}`);
   }
   if (merge && !['aac', 'libopus', 'ac3', 'eac3', 'libmp3lame', 'flac', 'libvorbis'].includes(codec)) {
-    throw new Error('To merge audio tracks, choose an encoding codec instead of "Copy"');
+    throw new Error('Per unire le tracce audio scegli un codec di codifica invece di "Copia"');
   }
 
   const warnings = [];
@@ -531,12 +531,12 @@ function buildAudioSelection(source, options, container) {
   }
   if (loudnorm && !merge && tracks.length > 1) {
     loudnorm = false;
-    warnings.push('Volume normalization skipped: with multiple audio tracks, enable "Merge tracks".');
+    warnings.push('Normalizzazione del volume saltata: con più tracce audio attiva "Unisci le tracce".');
   }
 
   const bitrate = safeInt(options.audioBitrate, 8, 1024, 128);
   if (codec !== 'copy' && codec !== 'flac' && !bitrate) {
-    throw new Error('Enter a valid audio bitrate');
+    throw new Error('Inserisci un bitrate audio valido');
   }
 
   if (codec === 'copy' && container === 'mp4') {
@@ -545,7 +545,7 @@ function buildAudioSelection(source, options, container) {
     );
     if (incompatible.length) {
       warnings.push(
-        `Some audio tracks (${incompatible.map((track) => track.codec).join(', ')}) may not be compatible with MP4 in copy mode.`,
+        `Alcune tracce audio (${incompatible.map((track) => track.codec).join(', ')}) potrebbero non essere compatibili con MP4 in modalità copia.`,
       );
     }
   }
@@ -609,7 +609,7 @@ function buildSubtitleSelection(source, options, container) {
     const codec = subtitleTarget(container, track);
     if (!codec) {
       warnings.push(
-        `Subtitles ${track.language || track.codec} are not compatible with ${container.toUpperCase()} (${track.codec}) and will be skipped.`,
+        `I sottotitoli ${track.language || track.codec} non sono compatibili con ${container.toUpperCase()} (${track.codec}) e verranno saltati.`,
       );
       continue;
     }
@@ -647,23 +647,23 @@ function estimatePlan(source, options, selection, encoder) {
 
 function buildCompressPlan({ source, options, outputPath }) {
   if (!source || !source.videoTracks || !source.videoTracks.length) {
-    throw new Error('The file has no video track');
+    throw new Error('Il file non ha una traccia video');
   }
   if (typeof outputPath !== 'string' || !outputPath || outputPath.includes('\u0000')) {
-    throw new Error('Choose a valid output file');
+    throw new Error('Scegli un file finale valido');
   }
 
   const container = containerOf(options);
   const encoderId = String(options.videoEncoder || 'libx265');
   if (!videoEncoderSupported(encoderId, container)) {
-    throw new Error(`The ${encoderId} encoder is not compatible with ${container.toUpperCase()}`);
+    throw new Error(`L'encoder ${encoderId} non è compatibile con ${container.toUpperCase()}`);
   }
 
   const videoTrackIndex = Number.isFinite(Number(options.videoTrack))
     ? Number(options.videoTrack)
     : source.videoTracks[0].index;
   const videoTrack = source.videoTracks.find((track) => track.index === videoTrackIndex);
-  if (!videoTrack) throw new Error('Video track not found');
+  if (!videoTrack) throw new Error('Traccia video non trovata');
 
   const totalDuration = Math.max(0, num(source.duration));
   const rangeStart = clamp(num(options.startTime), 0, Math.max(0, totalDuration - 0.1));
@@ -695,7 +695,7 @@ function buildCompressPlan({ source, options, outputPath }) {
     ? source.subtitleTracks.find((track) => track.index === burnIndex && track.text) || null
     : null;
   if (selectedOptions.burnSubtitles && !burnTrack) {
-    warnings.push('No subtitles to burn: no text track selected.');
+    warnings.push('Nessun sottotitolo da imprimere: non hai scelto una traccia di testo.');
   }
 
   const subtitleOptions = {
@@ -869,11 +869,11 @@ function buildCompressPlan({ source, options, outputPath }) {
 function detectCrop(ffmpegPath, sourcePath, options = {}) {
   return new Promise((resolve, reject) => {
     if (!ffmpegPath) {
-      reject(new Error('FFmpeg not found'));
+      reject(new Error('FFmpeg non trovato'));
       return;
     }
     if (!sourcePath || !fs.existsSync(sourcePath)) {
-      reject(new Error('Video not found'));
+      reject(new Error('Video non trovato'));
       return;
     }
     const total = Math.max(0, num(options.duration));
@@ -913,7 +913,7 @@ function detectCrop(ffmpegPath, sourcePath, options = {}) {
       const matches = [...stderr.matchAll(/crop=(\d+):(\d+):(\d+):(\d+)/g)];
       const last = matches[matches.length - 1];
       if (!last) {
-        if (code !== 0) reject(new Error(`Analysis failed (code ${code})`));
+        if (code !== 0) reject(new Error(`Analisi non riuscita (codice ${code})`));
         else resolve({ top: 0, bottom: 0, left: 0, right: 0, width: 0, height: 0 });
         return;
       }
@@ -1040,7 +1040,7 @@ function runFfmpeg(ffmpegPath, args, { plan, pass, range, onProgress, logLabel }
 
 function friendlyHardwareError(error, encoderId) {
   const message = String((error && error.message) || error || '');
-  if (message.includes('GPU encoder is not available')) return error;
+  if (message.includes('GPU encoder is not available') || message.includes('non è disponibile su questo sistema')) return error;
   if (
     !SOFTWARE_ENCODERS.has(encoderId) &&
     /no capable devices|error while opening encoder|failed to open|error creating a .*session|not supported|cannot load|no device/i.test(
@@ -1048,7 +1048,7 @@ function friendlyHardwareError(error, encoderId) {
     )
   ) {
     return new Error(
-      `The ${encoderId} GPU encoder is not available on this system. Run a new GPU scan or choose a software encoder. Detail: ${message}`,
+      `L'encoder GPU ${encoderId} non è disponibile su questo sistema. Rifai l'analisi della GPU o scegli un encoder software. Dettaglio: ${message}`,
     );
   }
   return error;
@@ -1062,23 +1062,23 @@ function compressVideo({ ffmpegPath, ffprobePath, sourcePath, options, outputPat
   let tempOutput = null;
 
   const promise = (async () => {
-    if (!ffmpegPath) throw new Error('FFmpeg not found');
-    if (!ffprobePath) throw new Error('ffprobe not found');
+    if (!ffmpegPath) throw new Error('FFmpeg non trovato');
+    if (!ffprobePath) throw new Error('ffprobe non trovato');
     if (typeof sourcePath !== 'string' || !sourcePath || !fs.existsSync(sourcePath)) {
-      throw new Error('Choose a video to compress');
+      throw new Error('Scegli un video da comprimere');
     }
     if (typeof outputPath !== 'string' || !outputPath || outputPath.includes('\u0000')) {
-      throw new Error('Choose a valid output file');
+      throw new Error('Scegli un file finale valido');
     }
     const resolvedOutput = path.resolve(outputPath);
-    if (resolvedOutput.length > 4096) throw new Error('Output path is too long');
+    if (resolvedOutput.length > 4096) throw new Error('Il percorso del file finale è troppo lungo');
     if (samePath(sourcePath, resolvedOutput)) {
-      throw new Error('The output file cannot be the same as the input file');
+      throw new Error('Il file finale non può essere lo stesso file di partenza');
     }
 
     const source = await probeSource(ffprobePath, sourcePath);
-    if (cancelled) throw new Error('Compression cancelled');
-    if (!source.hasVideo) throw new Error('The selected file has no video');
+    if (cancelled) throw new Error('Compressione annullata');
+    if (!source.hasVideo) throw new Error('Il file scelto non ha video');
     const plan = buildCompressPlan({ source, options, outputPath });
     const warnings = [...plan.warnings];
     const outputDir = path.dirname(outputPath);
@@ -1146,11 +1146,11 @@ function compressVideo({ ffmpegPath, ffprobePath, sourcePath, options, outputPat
             if (code === 0) resolve();
             else {
               const details = stderrChunks.join('').trim().split(/\r?\n/).slice(-8).join(' ');
-              reject(new Error(details || 'First FFmpeg pass failed'));
+              reject(new Error(details || 'Prima passata di FFmpeg non riuscita'));
             }
           });
         });
-        if (cancelled) throw new Error('Compression cancelled');
+        if (cancelled) throw new Error('Compressione annullata');
       }
 
       const runFinal = (args) =>
@@ -1217,19 +1217,19 @@ function compressVideo({ ffmpegPath, ffprobePath, sourcePath, options, outputPat
         finalRun = await runFinal(fallbackArgs);
         usedHwaccel = false;
         if (finalRun.code === 0) {
-          warnings.push('GPU decoding was not available: software decoding was used.');
+          warnings.push('Decodifica GPU non disponibile: è stata usata quella software.');
         }
       }
-      if (cancelled) throw new Error('Compression cancelled');
+      if (cancelled) throw new Error('Compressione annullata');
       if (finalRun.code !== 0) {
         throw friendlyHardwareError(
-          new Error(finalRun.details || `FFmpeg returned ${finalRun.code}`),
+          new Error(finalRun.details || `FFmpeg è uscito con codice ${finalRun.code}`),
           plan.encoderId,
         );
       }
-      if (!fs.existsSync(tempOutput)) throw new Error('FFmpeg did not produce the output file');
+      if (!fs.existsSync(tempOutput)) throw new Error('FFmpeg non ha creato il file finale');
       const stat = fs.statSync(tempOutput);
-      if (!stat.size) throw new Error('The compressed file is empty');
+      if (!stat.size) throw new Error('Il file compresso è vuoto');
       try {
         if (isWin && fs.existsSync(outputPath)) fs.rmSync(outputPath, { force: true });
         fs.renameSync(tempOutput, outputPath);
@@ -1281,7 +1281,7 @@ function compressVideo({ ffmpegPath, ffprobePath, sourcePath, options, outputPat
         estimate: plan.estimate,
       };
     } catch (error) {
-      if (cancelled) throw new Error('Compression cancelled');
+      if (cancelled) throw new Error('Compressione annullata');
       throw friendlyHardwareError(error, plan.encoderId);
     } finally {
       try {

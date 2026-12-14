@@ -172,32 +172,49 @@ function probeVersionAsync(command, args) {
   });
 }
 
-/** Versioni scaricate dall'app: un file per versione, mai sovrascritto. */
+/**
+ * Versioni scaricate dall'app, mai sovrascritte. Su Windows sono cartelle
+ * "onedir" (ytd-<versione>/yt-dlp.exe): partono in mezzo secondo, mentre
+ * l'eseguibile singolo si scompatta a ogni avvio e ne impiega piu` di uno e
+ * mezzo. I file singoli ytd-<versione>.exe delle versioni precedenti restano
+ * validi.
+ */
 const ENGINE_FILE = /^ytd-(\d{4}\.\d{2}\.\d{2}(?:\.\d+)?)(?:\.exe)?$/;
+const ONEDIR_EXE = exeName('yt-dlp');
 
 function userBinDir() {
   return path.join(app.getPath('userData'), 'bin');
 }
 
-/** Motori scaricati, dal piu` recente. */
-function downloadedEngines() {
-  let names = [];
+/** Motori scaricati, dal piu` recente: { target (file o cartella), exe }. */
+function engineEntries() {
+  let entries = [];
   try {
-    names = fs.readdirSync(userBinDir());
+    entries = fs.readdirSync(userBinDir(), { withFileTypes: true });
   } catch {
     return [];
   }
-  return names
-    .filter((name) => ENGINE_FILE.test(name))
-    .sort((a, b) => compareVersions(b.match(ENGINE_FILE)[1], a.match(ENGINE_FILE)[1]))
-    .map((name) => path.join(userBinDir(), name));
+  return entries
+    .filter((entry) => ENGINE_FILE.test(entry.name))
+    .map((entry) => {
+      const target = path.join(userBinDir(), entry.name);
+      const exe = entry.isDirectory() ? path.join(target, ONEDIR_EXE) : target;
+      return { target, exe, version: entry.name.match(ENGINE_FILE)[1], onedir: entry.isDirectory() };
+    })
+    .filter((entry) => isFile(entry.exe))
+    // A parita` di versione vince la cartella, che parte prima.
+    .sort((a, b) => compareVersions(b.version, a.version) || Number(b.onedir) - Number(a.onedir));
+}
+
+function downloadedEngines() {
+  return engineEntries().map((entry) => entry.exe);
 }
 
 /** Da chiamare all'avvio, quando nessun download e` in corso. */
 function removeOldEngines() {
-  for (const file of downloadedEngines().slice(1)) {
+  for (const { target } of engineEntries().slice(1)) {
     try {
-      fs.unlinkSync(file);
+      fs.rmSync(target, { recursive: true, force: true });
     } catch {
       /* in uso: si riprova al prossimo avvio */
     }
@@ -210,7 +227,9 @@ function ytdlpCandidates() {
     ...downloadedEngines().slice(0, 1),
     path.join(app.getPath('userData'), 'bin', exeName('ytd')),
     path.join(app.getPath('userData'), 'bin', exeName('yt-dlp')),
+    app.isPackaged ? path.join(process.resourcesPath, 'ytd', ONEDIR_EXE) : null,
     app.isPackaged ? path.join(process.resourcesPath, exeName('ytd')) : null,
+    path.join(projectRoot(), 'resources', 'ytd', ONEDIR_EXE),
     path.join(projectRoot(), 'resources', exeName('ytd')),
     path.join(projectRoot(), 'resources', exeName('yt-dlp')),
     path.join(projectRoot(), exeName('ytd')),
@@ -433,7 +452,7 @@ async function ensureToolLinks() {
 }
 
 function ytDlpAsset() {
-  if (isWin) return 'yt-dlp.exe';
+  if (isWin) return process.arch === 'arm64' ? 'yt-dlp_win_arm64.zip' : 'yt-dlp_win.zip';
   if (process.platform === 'darwin') return 'yt-dlp_macos';
   if (process.arch === 'arm64') return 'yt-dlp_linux_aarch64';
   return 'yt-dlp_linux';
@@ -464,22 +483,36 @@ async function runUpdate(onProgress) {
 
   const binDir = userBinDir();
   fs.mkdirSync(binDir, { recursive: true });
-  const suffix = isWin ? '.exe' : '';
-  const temporary = path.join(binDir, `ytd-download${suffix}`);
-  const destination = path.join(binDir, `ytd-${latest}${suffix}`);
+  const asset = ytDlpAsset();
 
-  await engine.downloadVerified({
-    version: latest,
-    asset: ytDlpAsset(),
-    destination: temporary,
-    onProgress,
-  });
-  if (!isWin) fs.chmodSync(temporary, 0o755);
-  if (!(await probeVersionAsync(temporary, ['--version']))) {
-    fs.rmSync(temporary, { force: true });
-    throw new Error('The downloaded yt-dlp does not start on this system');
+  if (asset.endsWith('.zip')) {
+    const archive = path.join(binDir, 'ytd-download.zip');
+    const folder = path.join(binDir, 'ytd-download');
+    const destination = path.join(binDir, `ytd-${latest}`);
+    fs.rmSync(folder, { recursive: true, force: true });
+    try {
+      await engine.downloadVerified({ version: latest, asset, destination: archive, onProgress });
+      await engine.extractZip(archive, folder);
+      if (!(await probeVersionAsync(path.join(folder, ONEDIR_EXE), ['--version']))) {
+        throw new Error('The downloaded yt-dlp does not start on this system');
+      }
+      fs.rmSync(destination, { recursive: true, force: true });
+      fs.renameSync(folder, destination);
+    } finally {
+      fs.rmSync(archive, { force: true });
+      fs.rmSync(folder, { recursive: true, force: true });
+    }
+  } else {
+    const temporary = path.join(binDir, 'ytd-download');
+    const destination = path.join(binDir, `ytd-${latest}`);
+    await engine.downloadVerified({ version: latest, asset, destination: temporary, onProgress });
+    fs.chmodSync(temporary, 0o755);
+    if (!(await probeVersionAsync(temporary, ['--version']))) {
+      fs.rmSync(temporary, { force: true });
+      throw new Error('The downloaded yt-dlp does not start on this system');
+    }
+    fs.renameSync(temporary, destination);
   }
-  fs.renameSync(temporary, destination);
 
   cache = null;
   const updated = getBinaries(true).ytdlp;

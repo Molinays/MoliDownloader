@@ -311,6 +311,99 @@ function cookieSources(refresh = false) {
   return cached;
 }
 
+/**
+ * Nomi dei cookie presenti nel database di un profilo, per i domini indicati.
+ * Legge una copia del file (il browser chiuso non lo tiene bloccato, ma non va
+ * comunque toccato l'originale). Nomi, domini e scadenze nel database non sono
+ * cifrati: i valori non vengono letti.
+ */
+const sessionCache = new Map();
+
+function cookieNamesFor(source, domains) {
+  const file = source && source.cookies;
+  if (!file || source.locked) return null;
+  const key = `${file}|${mtimeOf(file)}|${domains.join(',')}`;
+  if (sessionCache.has(key)) return sessionCache.get(key);
+
+  let names = null;
+  const copy = path.join(os.tmpdir(), `molidowloader-cookies-${process.pid}-${Date.now()}.sqlite`);
+  let db = null;
+  try {
+    fs.copyFileSync(file, copy);
+    // eslint-disable-next-line global-require
+    const { DatabaseSync } = require('node:sqlite');
+    db = new DatabaseSync(copy, { readOnly: true });
+    const firefox = source.browser === 'firefox';
+    const table = firefox ? 'moz_cookies' : 'cookies';
+    const host = firefox ? 'host' : 'host_key';
+    // In secondi: i microsecondi di Chromium superano i numeri sicuri di JS.
+    // Chromium conta dal 1601, Firefox dal 1970 (a volte in millisecondi).
+    const expiry = firefox
+      ? 'CASE WHEN expiry > 100000000000 THEN expiry / 1000 ELSE expiry END'
+      : 'expires_utc / 1000000';
+    const now = Math.floor(Date.now() / 1000) + (firefox ? 0 : 11644473600);
+    const where = domains.map(() => `(${host} = ? OR ${host} LIKE ?)`).join(' OR ');
+    const params = domains.flatMap((domain) => [`.${domain}`, `%.${domain}`]);
+    const rows = db.prepare(`SELECT name, ${expiry} AS exp FROM ${table} WHERE ${where}`).all(...params);
+    names = new Set(
+      rows
+        .filter((row) => {
+          const exp = Number(row.exp) || 0;
+          // 0 = cookie di sessione: valido finche' il browser non lo cancella.
+          return !exp || exp > now;
+        })
+        .map((row) => row.name),
+    );
+  } catch {
+    names = null;
+  } finally {
+    try {
+      if (db) db.close();
+    } catch {
+      /* gia` chiuso */
+    }
+    fs.rm(copy, { force: true }, () => {});
+  }
+  sessionCache.set(key, names);
+  return names;
+}
+
+/**
+ * Per un sito con login (sites.js), le sorgenti cookie divise in tre gruppi:
+ * con una sessione valida, senza sessione, e illeggibili (browser aperto o
+ * database non leggibile). Serve a provare subito il profilo giusto.
+ */
+function sessionSources(site, refresh = false) {
+  const sources = cookieSources(refresh);
+  const result = { signedIn: [], signedOut: [], unknown: [] };
+  if (!site || !Array.isArray(site.session)) {
+    result.unknown = sources.slice();
+    return result;
+  }
+  const profiles = new Map();
+  for (const browser of detect()) {
+    for (const profile of browser.profiles) {
+      profiles.set(profile.name ? `${browser.id}:${profile.name}` : browser.id, profile);
+    }
+  }
+  for (const source of sources) {
+    const profile = profiles.get(source.value);
+    const names = profile ? cookieNamesFor({ ...profile, browser: source.browser }, site.domains) : null;
+    if (!names) result.unknown.push(source);
+    else if (site.session.some((name) => names.has(name))) result.signedIn.push(source);
+    else result.signedOut.push(source);
+  }
+  return result;
+}
+
+/** True se il profilo "browser[:profilo]" ha il database bloccato (browser aperto). */
+function isLocked(value) {
+  const wanted = String(value || '').trim();
+  if (!wanted) return false;
+  const source = cookieSources(true).find((item) => item.value === wanted);
+  return Boolean(source && source.locked);
+}
+
 /** UA corrispondente a un valore "browser[:profilo]" (o null). */
 function userAgentFor(value) {
   const wanted = String(value || '').trim();
@@ -338,6 +431,8 @@ function listForUi() {
 module.exports = {
   detect,
   cookieSources,
+  sessionSources,
+  isLocked,
   userAgentFor,
   listForUi,
   userAgent,

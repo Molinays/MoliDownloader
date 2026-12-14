@@ -78,7 +78,7 @@ function setupEvents() {
   };
 
   autoUpdater.on('checking-for-update', () => {
-    publish({ state: 'checking', message: 'Checking for updates...', version: null });
+    publish({ state: 'checking', message: 'Cerco aggiornamenti...', version: null });
   });
 
   autoUpdater.on('update-available', (info) => {
@@ -92,7 +92,7 @@ function setupEvents() {
         lastCheckedAt: Date.now(),
         isPortable: true,
         portableUrl: 'https://molinays.github.io/MoliDownloader/portable.html',
-        message: `New version ${info && info.version ? 'v' + info.version + ' ' : ''}available.`,
+        message: `Nuova versione ${info && info.version ? 'v' + info.version + ' ' : ''}disponibile.`,
       });
       return;
     }
@@ -103,7 +103,7 @@ function setupEvents() {
       releaseName: info && info.releaseName,
       lastCheckedAt: Date.now(),
       isPortable: false,
-      message: 'New version found: downloading...',
+      message: 'Nuova versione trovata: download in corso...',
     });
   });
 
@@ -128,12 +128,12 @@ function setupEvents() {
       state: 'downloaded',
       version: info && info.version,
       percent: 100,
-      message: 'Update ready: click to restart and update.',
+      message: 'Aggiornamento pronto: riavvia per installarlo.',
     });
   });
 
   autoUpdater.on('error', (error) => {
-    const message = String((error && error.message) || error || 'Update error')
+    const message = String((error && error.message) || error || 'Errore di aggiornamento')
       .replace(/\s+/g, ' ')
       .trim()
       .slice(0, 240);
@@ -145,18 +145,18 @@ async function check(manual) {
   if (!app.isPackaged) {
     publish({
       state: 'dev',
-      message: 'Automatic updates only work in the packaged app.',
+      message: 'Gli aggiornamenti automatici funzionano solo nell\'app installata.',
     });
     return { ok: false, dev: true };
   }
   if (checking) return { ok: true, alreadyChecking: true };
   checking = true;
   try {
-    publish({ state: 'checking', message: 'Checking for updates...' });
+    publish({ state: 'checking', message: 'Cerco aggiornamenti...' });
     const result = await autoUpdater.checkForUpdates();
     return { ok: true, version: result && result.updateInfo ? result.updateInfo.version : null };
   } catch (error) {
-    const message = String((error && error.message) || error || 'Update error')
+    const message = String((error && error.message) || error || 'Errore di aggiornamento')
       .replace(/\s+/g, ' ')
       .trim()
       .slice(0, 240);
@@ -169,7 +169,7 @@ async function check(manual) {
 
 function install() {
   if (lastState.state !== 'downloaded') return { ok: false };
-  publish({ state: 'installing', message: 'Restarting to install update...' });
+  publish({ state: 'installing', message: 'Riavvio per installare l\'aggiornamento...' });
   setImmediate(() => {
     try {
       // isSilent: true -> evita il wizard NSIS di default!
@@ -178,7 +178,7 @@ function install() {
     } catch (error) {
       publish({
         state: 'error',
-        message: String((error && error.message) || error || 'Installation failed'),
+        message: String((error && error.message) || error || 'Installazione non riuscita'),
       });
     }
   });
@@ -198,7 +198,7 @@ function start(broadcast) {
   if (!app.isPackaged) {
     publish({
       state: 'dev',
-      message: 'Automatic updates only work in the packaged app.',
+      message: 'Gli aggiornamenti automatici funzionano solo nell\'app installata.',
     });
     return;
   }

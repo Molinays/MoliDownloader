@@ -1,6 +1,6 @@
 {
   "name": "molidowloader",
-  "version": "4.9.0",
+  "version": "5.0.0",
   "description": "Downloader universale (YouTube, TikTok, Instagram e altri) + editor video/audio e compressore GPU FFmpeg",
   "main": "src/main/main.js",
   "author": "Molinays",
@@ -15,9 +15,10 @@
     "start": "electron .",
     "dev": "electron .",
     "test": "node scripts/test-resolver.cjs && node scripts/test-download.cjs && node scripts/test-media.cjs",
-    "pack": "electron-builder --dir",
-    "dist": "electron-builder --win",
-    "publish": "electron-builder --win --publish always"
+    "pack": "node scripts/fetch-engine.cjs && electron-builder --dir",
+    "dist": "node scripts/fetch-engine.cjs && electron-builder --win",
+    "publish": "node scripts/fetch-engine.cjs && electron-builder --win --publish always",
+    "engine": "node scripts/fetch-engine.cjs"
   },
   "dependencies": {
     "@ffprobe-installer/ffprobe": "^2.1.2",
@@ -43,8 +44,8 @@
     ],
     "extraResources": [
       {
-        "from": "resources/ytd.exe",
-        "to": "ytd.exe"
+        "from": "resources/ytd",
+        "to": "ytd"
       }
     ],
     "asarUnpack": [

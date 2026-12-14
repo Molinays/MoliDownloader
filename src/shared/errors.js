@@ -14,211 +14,214 @@ const sites = require('./sites');
 /**
  * Ogni tipo ha: codice, icona (glifo mostrato nel popup), titolo, messaggio,
  * suggerimento e azione. {service} diventa il nome del sito quando lo si
- * conosce ("YouTube", "Twitch"...), altrimenti "this site".
+ * conosce ("YouTube", "Twitch"...), altrimenti "Questo sito".
  */
 const KINDS = {
   login: {
     code: 'MD-101',
     icon: 'lock',
-    title: 'This link needs an account',
+    title: 'Questo link richiede un account',
     message:
-      '{service} asks for a signed-in session before it plays this link. Without that session the download cannot start.',
-    hint: 'Sign in and the download restarts by itself. Chrome and Edge keep their cookies locked, so signing in inside the app (or in Firefox) is the way that works.',
+      '{service} chiede di aver fatto l\'accesso prima di riprodurre questo link. Senza accesso il download non può partire.',
+    hint: 'Accedi al sito e il download riparte da solo. Chrome ed Edge tengono i cookie bloccati, quindi la strada che funziona è accedere dentro l\'app (oppure con Firefox).',
     action: 'login',
   },
   private: {
     code: 'MD-102',
     icon: 'lock',
-    title: 'This content is private',
+    title: 'Questo contenuto è privato',
     message:
-      'The owner of this link did not make it public, so it cannot be read without being signed in as that account.',
-    hint: 'If you can watch it with your account, sign in with that account and retry.',
+      'Il proprietario non ha reso pubblico questo link, quindi si può leggere solo accedendo con quell\'account.',
+    hint: 'Se con il tuo account riesci a vederlo, accedi con quell\'account e riprova.',
     action: 'login',
   },
   members: {
     code: 'MD-103',
     icon: 'lock',
-    title: 'Only for members or subscribers',
+    title: 'Solo per membri o abbonati',
     message:
-      'This video is reserved for a paid membership channel. yt-dlp can read it only from an account that is subscribed.',
-    hint: 'Sign in with the subscribed account, then retry.',
+      'Questo video è riservato agli iscritti a pagamento del canale. yt-dlp può leggerlo solo da un account abbonato.',
+    hint: 'Accedi con l\'account abbonato, poi riprova.',
     action: 'login',
   },
   cookies: {
     code: 'MD-104',
     icon: 'lock',
-    title: 'Browser cookies could not be read',
+    title: 'Impossibile leggere i cookie del browser',
     message:
-      'The browser keeps its cookies encrypted or locked, so yt-dlp cannot use that session. Chrome and Edge do this on Windows.',
-    hint: 'Sign in inside the app, or pick Firefox in the cookie setting.',
+      'Il browser tiene i cookie cifrati o bloccati, quindi yt-dlp non può usare quella sessione. Su Windows succede con Chrome ed Edge.',
+    hint: 'Accedi dentro l\'app da Accessi ai siti, oppure scegli Firefox come browser per i cookie in Altre opzioni.',
     action: 'login',
   },
   geo: {
     code: 'MD-201',
     icon: 'globe',
-    title: 'Locked to another country',
+    title: 'Non disponibile nel tuo paese',
     message:
-      'The site serves this content only in some countries and your network is outside that list.',
-    hint: 'Set a proxy from the right country in Advanced mode, or use a VPN. The app cannot bypass a regional block on its own.',
+      'Il sito mostra questo contenuto solo in alcuni paesi e la tua rete non è tra questi.',
+    hint: 'Imposta un proxy del paese giusto in Altre opzioni, oppure usa una VPN. L\'app non può aggirare da sola un blocco regionale.',
     action: 'none',
   },
   removed: {
     code: 'MD-202',
     icon: 'cross',
-    title: 'This link no longer exists',
+    title: 'Questo link non esiste più',
     message:
-      'The page answers as missing: the video may have been deleted, set to private after it was shared, or the address may be mistyped.',
-    hint: 'Open the link in a browser to check it, then paste the working address again.',
+      'La pagina risulta inesistente: il video potrebbe essere stato eliminato, reso privato dopo la condivisione, oppure l\'indirizzo è scritto male.',
+    hint: 'Apri il link nel browser per controllarlo, poi incolla di nuovo l\'indirizzo giusto.',
     action: 'none',
   },
   live: {
     code: 'MD-203',
     icon: 'clock',
-    title: 'Not started yet',
+    title: 'Non è ancora iniziato',
     message:
-      'This page is a scheduled premiere or a live event that has not begun, so there is no recording to save yet.',
-    hint: 'Wait for it to start and download it while it is live, or come back when the recording is ready.',
+      'Questa pagina è una prima programmata o una diretta non ancora partita, quindi non c\'è ancora nessuna registrazione da salvare.',
+    hint: 'Aspetta che inizi e scaricala mentre è in diretta, oppure torna quando la registrazione è pronta.',
     action: 'none',
   },
   unsupported: {
     code: 'MD-301',
     icon: 'plug',
-    title: 'This site is not supported',
+    title: 'Sito non supportato',
     message:
-      'yt-dlp has no extractor for this address, and the built-in player did not find a video stream on the page.',
-    hint: 'Update yt-dlp from Info: new sites are added all the time. If it already is the latest version, the site probably hides the video behind a script.',
+      'yt-dlp non sa leggere questo indirizzo e il lettore integrato non ha trovato nessun video nella pagina.',
+    hint: 'Aggiorna yt-dlp da Info: i siti nuovi vengono aggiunti di continuo. Se è già all\'ultima versione, probabilmente il sito nasconde il video dietro uno script.',
     action: 'update',
   },
   format: {
     code: 'MD-302',
     icon: 'wave',
-    title: 'No usable stream found',
+    title: 'Nessun flusso utilizzabile',
     message:
-      'The page answered, but none of its streams can be saved as a normal file: the player may only deliver fragments or encrypt them.',
-    hint: 'Try the link again from the site, or pick a different quality. If the site changed its player, update yt-dlp.',
+      'La pagina ha risposto, ma nessuno dei suoi flussi si può salvare come file normale: il lettore potrebbe fornire solo frammenti o cifrarli.',
+    hint: 'Riprova dal link del sito, oppure scegli un\'altra qualità. Se il sito ha cambiato lettore, aggiorna yt-dlp.',
     action: 'retry',
   },
   audioOnly: {
     code: 'MD-303',
     icon: 'wave',
-    title: 'The site sent only the audio track',
+    title: 'Il sito ha inviato solo l\'audio',
     message:
-      'The download worked, but the file has no video track: the site served the audio version of this link.',
-    hint: 'Try again in a few minutes: several platforms publish video and audio separately, and the video side was not ready.',
+      'Il download è riuscito, ma il file non ha la traccia video: il sito ha fornito la versione solo audio di questo link.',
+    hint: 'Riprova tra qualche minuto: diverse piattaforme pubblicano video e audio separatamente e il video non era ancora pronto.',
     action: 'retry',
   },
   twitchProcessing: {
     code: 'MD-304',
     icon: 'wave',
-    title: 'Twitch is still preparing this video',
+    title: 'Twitch sta ancora preparando questo video',
     message:
-      'The VOD exists, but Twitch served only the audio track. Its video rendition is not available yet for this recording.',
-    hint: 'Wait a few minutes and retry: once Twitch finishes the video rendition the app downloads the full stream with sound.',
+      'Il VOD esiste, ma Twitch ha fornito solo l\'audio. La versione video di questa registrazione non è ancora disponibile.',
+    hint: 'Aspetta qualche minuto e riprova: quando Twitch finisce di preparare il video, l\'app scarica il video completo con l\'audio.',
     action: 'retry',
   },
   novideo: {
     code: 'MD-305',
     icon: 'cross',
-    title: 'There is no video in this post',
-    message: 'The link opens, but it holds only text or photos. Photo slideshows cannot be saved as a video.',
-    hint: 'Check the link: paste the address of the post that has the video.',
+    title: 'Questo post non contiene video',
+    message:
+      'Il link si apre, ma contiene solo testo o foto. Le presentazioni di foto non si possono salvare come video.',
+    hint: 'Controlla il link e incolla l\'indirizzo del post che contiene il video.',
     action: 'none',
   },
   drm: {
     code: 'MD-204',
     icon: 'lock',
-    title: 'This video is copy protected',
-    message: '{service} encrypts this video (DRM). MoliDowloader does not remove copy protection.',
-    hint: 'Use the offline download offered by the service itself, if it has one.',
+    title: 'Questo video è protetto da copia',
+    message:
+      '{service} protegge questo video con un DRM. MoliDowloader non rimuove le protezioni da copia.',
+    hint: 'Usa il download offline offerto dal servizio stesso, se c\'è.',
     action: 'none',
   },
   blocked: {
     code: 'MD-404',
     icon: 'cross',
-    title: 'The site refused the request',
+    title: 'Il sito ha rifiutato la richiesta',
     message:
-      '{service} answered "forbidden": it is blocking automated downloads, your network, or requests without an account.',
-    hint: 'Retry in a moment. If it keeps failing, sign in or update yt-dlp from Info.',
+      '{service} ha risposto "accesso negato": sta bloccando i download automatici, la tua rete o le richieste fatte senza account.',
+    hint: 'Riprova tra poco. Se continua a non funzionare, accedi al sito o aggiorna yt-dlp da Info.',
     action: 'retry',
   },
   token: {
     code: 'MD-401',
     icon: 'key',
-    title: 'The stream link expired',
+    title: 'Il link del flusso è scaduto',
     message:
-      'The player gave a temporary link that is no longer valid. These tokens usually last a few minutes.',
-    hint: 'Press Retry: the app asks the site for a fresh token and starts the download again.',
+      'Il lettore ha fornito un link temporaneo che non è più valido. Di solito questi link durano pochi minuti.',
+    hint: 'Premi Riprova: l\'app chiede al sito un link nuovo e fa ripartire il download.',
     action: 'retry',
   },
   rate: {
     code: 'MD-402',
     icon: 'clock',
-    title: 'The site is limiting requests',
+    title: 'Il sito sta limitando le richieste',
     message:
-      'The server answered "too many requests": it is asking the app to slow down before serving more data.',
-    hint: 'Wait a minute and retry. Lowering parallel downloads in Advanced mode also helps.',
+      'Il server ha risposto "troppe richieste": chiede all\'app di rallentare prima di inviare altri dati.',
+    hint: 'Aspetta un minuto e riprova. Aiuta anche ridurre i download in parallelo in Altre opzioni.',
     action: 'retry',
   },
   network: {
     code: 'MD-403',
     icon: 'plug',
-    title: 'Connection interrupted',
+    title: 'Connessione interrotta',
     message:
-      'The download stopped while talking to the server: the connection dropped, the proxy refused it or the site stopped responding.',
-    hint: 'Check the network and press Retry. If you use a proxy, make sure it is running.',
+      'Il download si è fermato durante il collegamento al server: la connessione è caduta, il proxy l\'ha rifiutata o il sito ha smesso di rispondere.',
+    hint: 'Controlla la rete e premi Riprova. Se usi un proxy, verifica che sia attivo.',
     action: 'retry',
   },
   disk: {
     code: 'MD-501',
     icon: 'disk',
-    title: 'The file could not be written',
+    title: 'Impossibile scrivere il file',
     message:
-      'The system refused to write the output file: the disk is full, the folder is read-only or the path is too long.',
-    hint: 'Free some space or choose another folder in Advanced mode, then retry.',
+      'Il sistema ha rifiutato di scrivere il file: il disco è pieno, la cartella è di sola lettura oppure il percorso è troppo lungo.',
+    hint: 'Libera un po\' di spazio o scegli un\'altra cartella in Altre opzioni, poi riprova.',
     action: 'none',
   },
   ffmpeg: {
     code: 'MD-502',
     icon: 'wave',
-    title: 'FFmpeg could not finish the file',
+    title: 'FFmpeg non è riuscito a completare il file',
     message:
-      'The video and audio tracks were downloaded, but joining or converting them failed. The source format is unusual or partly broken.',
-    hint: 'Try a different format or quality. Updating yt-dlp and FFmpeg from Info fixes most of these cases.',
+      'Le tracce video e audio sono state scaricate, ma unirle o convertirle non è riuscito. Il formato di origine è insolito o in parte danneggiato.',
+    hint: 'Prova un altro formato o un\'altra qualità. Aggiornare yt-dlp e FFmpeg da Info risolve la maggior parte di questi casi.',
     action: 'update',
   },
   playlist: {
     code: 'MD-601',
     icon: 'list',
-    title: 'Nothing to download in this playlist',
+    title: 'Niente da scaricare in questa playlist',
     message:
-      'The playlist was read, but it has no playable entries: it may be empty, private, or filled with unavailable items.',
-    hint: 'Open the playlist in your browser to check it, then paste the link again.',
+      'La playlist è stata letta, ma non contiene elementi riproducibili: potrebbe essere vuota, privata o piena di elementi non disponibili.',
+    hint: 'Apri la playlist nel browser per controllarla, poi incolla di nuovo il link.',
     action: 'none',
   },
   spotify: {
     code: 'MD-602',
     icon: 'note',
-    title: 'Spotify could not be read',
+    title: 'Impossibile leggere Spotify',
     message:
-      'The public page of this Spotify link did not list its tracks. Spotify serves the track list only for links that are public.',
-    hint: 'Check that the playlist or album is public, then paste the link again. Single tracks work from the normal share link.',
+      'La pagina pubblica di questo link Spotify non elenca i brani. Spotify mostra l\'elenco dei brani solo per i link pubblici.',
+    hint: 'Controlla che la playlist o l\'album siano pubblici, poi incolla di nuovo il link. I singoli brani funzionano con il normale link di condivisione.',
     action: 'retry',
   },
   engine: {
     code: 'MD-701',
     icon: 'plug',
-    title: 'The download engines are missing',
+    title: 'Mancano i motori di download',
     message:
-      'yt-dlp or FFmpeg is not installed in the app folder, so nothing can be downloaded or converted.',
-    hint: 'Open Info and press the install button for the missing engine, then try again.',
+      'yt-dlp o FFmpeg non è installato nella cartella dell\'app, quindi non si può scaricare né convertire nulla.',
+    hint: 'Apri Info e premi il pulsante di installazione del motore che manca, poi riprova.',
     action: 'update',
   },
   unknown: {
     code: 'MD-900',
     icon: 'cross',
-    title: 'Download failed',
-    message: 'The download stopped before the file was complete.',
-    hint: 'Open the log to see what the site answered. Retrying usually works when the cause was temporary.',
+    title: 'Download non riuscito',
+    message:
+      'Il download si è fermato prima che il file fosse completo.',
+    hint: 'Apri il registro per vedere cosa ha risposto il sito. Se la causa era temporanea, riprovare di solito funziona.',
     action: 'retry',
   },
 };
@@ -267,7 +270,7 @@ const RULES = [
   },
   {
     kind: 'geo',
-    test: /not available in your country|geo[- ]?(?:blocked|restricted)|blocked in your country|unavailable in your region|region[- ]locked/i,
+    test: /not available in your country|geo[- ]?(?:blocked|restricted)|blocked in your country|unavailable in your region|region[- ]locked|ip address is blocked from accessing this post/i,
   },
   {
     kind: 'live',
@@ -327,11 +330,14 @@ const RULES = [
   },
 ];
 
+/** Nome usato quando il sito non e` riconosciuto: apre sempre la frase. */
+const FALLBACK_SERVICE = 'Questo sito';
+
 function serviceName(context) {
   if (context && context.serviceLabel) return context.serviceLabel;
   const url = context && context.url ? context.url : '';
   const label = url ? links.info(url).serviceLabel : '';
-  return label || 'This site';
+  return label || FALLBACK_SERVICE;
 }
 
 /**
@@ -359,7 +365,7 @@ function explain(input, context) {
     message: source.message.replace(/\{service\}/g, service),
     hint: source.hint,
     action: source.action,
-    serviceLabel: service === 'This site' ? '' : service,
+    serviceLabel: service === FALLBACK_SERVICE ? '' : service,
     loginUrl: url ? links.loginUrlFor(url) : '',
     account: (url && sites.siteFor(url) || {}).id || '',
     raw,

@@ -3,19 +3,11 @@
 
 const api = window.moli;
 
-const MODE_KEY = 'moli.mode';
-// I link incollati restano gli stessi passando da Easy ad Advanced.
+// I link incollati restano nel campo anche dopo un riavvio.
 const LINKS_KEY = 'moli.links';
 
 const state = {
   view: 'download',
-  mode: (() => {
-    try {
-      return localStorage.getItem(MODE_KEY) === 'advanced' ? 'advanced' : 'easy';
-    } catch {
-      return 'easy';
-    }
-  })(),
   currentTab: 'video',
   links: '',
   linkTimer: null,
@@ -111,7 +103,7 @@ function fmtUptime(seconds) {
   const days = Math.floor(value / 86400);
   const hours = Math.floor((value % 86400) / 3600);
   const minutes = Math.floor((value % 3600) / 60);
-  if (days > 0) return `${days}d ${hours}h ${minutes}m`;
+  if (days > 0) return `${days}g ${hours}h ${minutes}m`;
   if (hours > 0) return `${hours}h ${minutes}m`;
   return `${minutes}m`;
 }
@@ -130,7 +122,7 @@ function fmtBytes(bytes) {
 }
 
 function errorMessage(error) {
-  return String((error && error.message) || error || 'Error')
+  return String((error && error.message) || error || 'Errore')
     .replace(/^Error invoking remote method '[^']+':\s*/i, '')
     .replace(/^Error:\s*/i, '')
     .trim();
@@ -172,14 +164,14 @@ function explainError(raw, url = '') {
   } catch {
     /* preload non disponibile */
   }
-  const value = String(raw || 'Download failed.');
+  const value = String(raw || 'Download non riuscito.');
   return {
     code: 'MD-900',
     kind: 'unknown',
     icon: 'cross',
-    title: 'Download failed',
+    title: 'Download non riuscito',
     message: value,
-    hint: 'Open the log to see what the site answered.',
+    hint: 'Apri il registro per vedere cosa ha risposto il sito.',
     action: 'none',
     serviceLabel: '',
     loginUrl: '',
@@ -195,19 +187,26 @@ function firstLink(value) {
   return list[0] || '';
 }
 
-/** Ricorda il testo incollato e lo copia nell'altra modalita`. */
-function applyLinkText(value, sourceId) {
-  const shared = { ezUrl: 'urlInput', urlInput: 'ezUrl' }[sourceId];
+/** Ricorda il testo incollato e aggiorna la targhetta del sito. */
+function applyLinkText(value) {
   state.links = value;
-  if (shared && $(shared) && $(shared).value !== value) $(shared).value = value;
   renderLinkInfo();
+  growLinkField();
+}
+
+/** Il campo del link cresce con le righe incollate (fino a sei). */
+function growLinkField() {
+  const input = $('urlInput');
+  if (!input) return;
+  input.style.height = 'auto';
+  input.style.height = `${Math.min(input.scrollHeight, 6 * 26 + 24)}px`;
 }
 
 function setLinkValue(value) {
-  applyLinkText(String(value || ''), '');
-  for (const id of ['ezUrl', 'urlInput']) {
-    if ($(id)) $(id).value = value;
-  }
+  // Un salvataggio ritardato di onLinkInput rimetterebbe i link appena scaricati.
+  clearTimeout(state.linkTimer);
+  if ($('urlInput')) $('urlInput').value = value;
+  applyLinkText(String(value || ''));
   try {
     localStorage.setItem(LINKS_KEY, value);
   } catch {
@@ -217,7 +216,7 @@ function setLinkValue(value) {
 
 function onLinkInput(id) {
   const value = $(id).value;
-  applyLinkText(value, id);
+  applyLinkText(value);
   clearTimeout(state.linkTimer);
   state.linkTimer = setTimeout(() => {
     try {
@@ -235,37 +234,26 @@ function restoreLinks() {
   } catch {
     value = '';
   }
-  state.links = value;
-  for (const id of ['ezUrl', 'urlInput']) {
-    if ($(id)) $(id).value = value;
-  }
-  renderLinkInfo();
+  if ($('urlInput')) $('urlInput').value = value;
+  applyLinkText(value);
 }
 
-/** Targhetta sotto il campo: "Playlist detected", brano singolo, live... */
+/** Targhetta nel campo: il sito riconosciuto e, se serve, cosa succedera`. */
 function linkBadge(info) {
   if (!info || !info.host) return '';
-  const service = info.serviceLabel || info.host;
-  if (info.isPlaylist) {
-    return `<span class="link-tag playlist">Playlist detected</span><span class="link-info-text">${esc(service)} · every track will be saved</span>`;
-  }
-  if (info.kind === 'track' && info.service === 'spotify') {
-    return `<span class="link-tag track">Single track</span><span class="link-info-text">${esc(service)} · found on YouTube and saved as audio</span>`;
-  }
-  if (info.hasPlaylist) {
-    return `<span class="link-tag">Playlist link</span><span class="link-info-text">${esc(service)} · one video: turn on "Whole playlist" to save the list</span>`;
-  }
-  if (info.kind === 'live') {
-    return `<span class="link-tag live">Live</span><span class="link-info-text">${esc(service)} · the recording starts from the current moment</span>`;
-  }
-  return '';
+  const service = esc(info.serviceLabel || info.host.replace(/^www\./, ''));
+  const detail = (text) => `<span class="link-info-text" title="${esc(text)}">${service} · ${esc(text)}</span>`;
+  if (info.isPlaylist) return detail('playlist intera');
+  if (info.kind === 'track' && info.service === 'spotify') return detail('cercato su YouTube, salvato come audio');
+  if (info.hasPlaylist) return detail('un video della playlist');
+  if (info.kind === 'live') return detail('diretta, registra da adesso');
+  return `<span class="link-info-text">${service}</span>`;
 }
 
 function renderLinkInfo() {
   const html = linkBadge(linkInfoOf(firstLink(state.links)));
-  for (const id of ['ezLinkInfo', 'linkInfo']) {
-    const element = $(id);
-    if (!element) continue;
+  const element = $('linkInfo');
+  if (element) {
     element.innerHTML = html;
     element.hidden = !html;
   }
@@ -283,7 +271,7 @@ function showError(info, options = {}) {
     icon.className = `error-icon ${info.kind || 'unknown'}`;
   }
   $('errorCode').textContent = info.code || 'MD-900';
-  $('errorTitle').textContent = info.title || 'Download failed';
+  $('errorTitle').textContent = info.title || 'Download non riuscito';
   $('errorMessage').textContent = info.message || '';
   $('errorHint').textContent = info.hint || '';
   const raw = $('errorRaw');
@@ -291,7 +279,7 @@ function showError(info, options = {}) {
   const canLogin = info.action === 'login' && Boolean(info.account || info.loginUrl);
   const loginButton = $('btnErrorLogin');
   loginButton.hidden = !canLogin;
-  if (canLogin) loginButton.textContent = `Sign in to ${info.serviceLabel || 'the site'}`;
+  if (canLogin) loginButton.textContent = `Accedi a ${info.serviceLabel || 'questo sito'}`;
   const canRetry = Boolean(state.errorJobId) || info.action === 'retry';
   $('btnErrorRetry').hidden = !canRetry;
   $('btnErrorUpdate').hidden = info.action !== 'update';
@@ -315,16 +303,16 @@ let confirmResolve = null;
 function openConfirm(options = {}) {
   const modal = $('confirmModal');
   if (!modal) {
-    return Promise.resolve(window.confirm(`${options.title || 'Are you sure?'}\n\n${options.message || ''}`));
+    return Promise.resolve(window.confirm(`${options.title || 'Vuoi continuare?'}\n\n${options.message || ''}`));
   }
   return new Promise((resolve) => {
     if (confirmResolve) confirmResolve(false);
-    $('confirmTitle').textContent = options.title || 'Are you sure?';
+    $('confirmTitle').textContent = options.title || 'Vuoi continuare?';
     const message = $('confirmMessage');
     message.textContent = options.message || '';
     message.hidden = !options.message;
-    $('btnConfirmCancel').textContent = options.confirmLabel || 'Confirm';
-    $('btnConfirmKeep').textContent = options.keepLabel || 'Keep';
+    $('btnConfirmCancel').textContent = options.confirmLabel || 'Conferma';
+    $('btnConfirmKeep').textContent = options.keepLabel || 'Annulla';
     modal.classList.add('open');
     modal.setAttribute('aria-hidden', 'false');
     confirmResolve = resolve;
@@ -369,13 +357,13 @@ function openMusicWarning(playlists) {
   if (!modal) return Promise.resolve('video');
   const spotifyOnly = playlists.every((info) => info.service === 'spotify');
   const hasSpotify = playlists.some((info) => info.service === 'spotify');
-  $('musicTitle').textContent = spotifyOnly ? 'Spotify playlists are audio' : 'Music playlist detected';
+  $('musicTitle').textContent = spotifyOnly ? 'Le playlist di Spotify sono audio' : 'Playlist musicale';
   $('musicMessage').textContent = spotifyOnly
-    ? 'Spotify tracks are always saved as audio (MP3), even when Video is selected. Use the Audio settings to choose bitrate and format.'
-    : `You selected Video (MP4). For music, audio (MP3) is recommended: smaller files and the same sound. Keep Video (MP4) if you want the picture.${
-        hasSpotify ? ' Spotify tracks are saved as audio anyway.' : ''
+    ? 'I brani di Spotify si salvano sempre come audio (MP3), anche con Video selezionato. Qualità e formato si scelgono in Solo audio.'
+    : `Hai scelto Video (MP4). Per la musica conviene l'audio (MP3): file più piccoli e lo stesso suono. Tieni Video (MP4) se ti serve anche l'immagine.${
+        hasSpotify ? ' I brani di Spotify si salvano comunque come audio.' : ''
       }`;
-  $('musicHint').textContent = 'The playlist will be saved in a folder named after it.';
+  $('musicHint').textContent = 'La playlist finisce in una cartella con il suo nome.';
   $('btnMusicVideo').hidden = spotifyOnly;
   return new Promise((resolve) => {
     if (musicResolve) musicResolve('cancel');
@@ -410,7 +398,7 @@ async function signInFromError() {
   if (!info.loginUrl) return;
   try {
     await api.openExternal(info.loginUrl);
-    toast('Sign in in your browser, then press Retry');
+    toast('Accedi nel browser, poi premi Riprova');
   } catch (error) {
     toast(errorMessage(error), 'err');
   }
@@ -421,7 +409,7 @@ async function retryJob(id) {
   closeError();
   try {
     const jobs = await api.retryDownload(id);
-    toast(`${jobs.length} ${jobs.length === 1 ? 'download' : 'downloads'} queued`);
+    toast(`${jobs.length} download in coda`);
     await refreshJobs();
   } catch (error) {
     toast(errorMessage(error), 'err');
@@ -430,7 +418,7 @@ async function retryJob(id) {
 
 function retryFromError() {
   if (state.errorJobId) retryJob(state.errorJobId);
-  else startDownload(state.mode === 'easy' ? 'ez' : 'advanced');
+  else startDownload();
 }
 
 /* ============================== ACCOUNT ============================== */
@@ -448,11 +436,11 @@ async function refreshAccounts() {
 function renderAccounts() {
   const rows = (state.accounts || []).map((account) => {
     const busy = state.accountBusy === account.id;
-    const status = busy ? 'Waiting for sign-in…' : account.signedIn ? 'Signed in' : 'Not signed in';
+    const status = busy ? 'In attesa dell\'accesso…' : account.signedIn ? 'Accesso eseguito' : 'Nessun accesso';
     return `<div class="account-row">
       <span class="account-name">${esc(account.label)}</span>
       <span class="account-state${account.signedIn ? ' on' : ''}">${status}</span>
-      <button type="button" class="btn-sm" data-account="${esc(account.id)}" data-account-action="${account.signedIn ? 'out' : 'in'}" ${state.accountBusy ? 'disabled' : ''}>${account.signedIn ? 'Sign out' : 'Sign in'}</button>
+      <button type="button" class="btn-sm" data-account="${esc(account.id)}" data-account-action="${account.signedIn ? 'out' : 'in'}" ${state.accountBusy ? 'disabled' : ''}>${account.signedIn ? 'Esci' : 'Accedi'}</button>
     </div>`;
   }).join('');
   document.querySelectorAll('[data-accounts-list]').forEach((box) => {
@@ -468,7 +456,7 @@ async function accountSignIn(id) {
   try {
     const result = await api.accountSignIn(id);
     const signedIn = Boolean(result && result.signedIn);
-    toast(signedIn ? 'Signed in' : 'Sign-in window closed without signing in', signedIn ? 'ok' : 'err');
+    toast(signedIn ? 'Accesso eseguito' : 'Finestra chiusa senza accedere', signedIn ? 'ok' : 'err');
     return signedIn;
   } catch (error) {
     toast(errorMessage(error), 'err');
@@ -495,7 +483,7 @@ async function onAccountClick(event) {
   }
   try {
     await api.accountSignOut(id);
-    toast('Signed out');
+    toast('Accesso rimosso');
   } catch (error) {
     toast(errorMessage(error), 'err');
   }
@@ -507,7 +495,7 @@ function onEngineUpdated(result) {
   if (state.defaults && state.defaults.binaries) state.defaults.binaries.ytdlp = result;
   if (state.info && state.info.binaries) state.info.binaries.ytdlp = result;
   renderEngineInfo(state.defaults);
-  toast(`yt-dlp updated to ${result.version || 'the latest version'}`);
+  toast(`yt-dlp aggiornato: ${result.version || 'ultima versione'}`);
 }
 
 async function persistEngineAutoUpdate() {
@@ -537,10 +525,9 @@ function finishBoot() {
 async function init() {
   restoreLinks();
   bindEvents();
-  applyMode(state.mode, { silent: true });
 
   if (!api) {
-    toast('Electron API not available. Start the app with "npm start".', 'err');
+    toast('API di Electron non disponibile. Avvia l\'app con "npm start".', 'err');
     finishBoot();
     return;
   }
@@ -565,7 +552,7 @@ async function init() {
     hydrateCookieBrowsers();
     renderDirs();
     renderEngineInfo(defaults);
-    renderEzPanel();
+    renderFolderChip();
     $('autoUpdateEngine').checked = state.settings.autoUpdateEngine !== false;
     refreshAccounts();
   } catch (error) {
@@ -614,9 +601,14 @@ function bindEvents() {
     button.addEventListener('click', () => setTab(button.dataset.tab));
   });
 
-  $('dlBtn').addEventListener('click', () => startDownload('advanced'));
-  $('modeToggle').addEventListener('click', toggleMode);
-  $('ezDownloadBtn').addEventListener('click', () => startDownload('ez'));
+  $('dlBtn').addEventListener('click', () => startDownload());
+  $('btnMoreOptions').addEventListener('click', () => toggleOptions());
+  $('btnCloseOptions').addEventListener('click', () => toggleOptions(false));
+  $('optionsBackdrop').addEventListener('click', () => toggleOptions(false));
+  $('folderChip').addEventListener('click', () => pickFolder(state.currentTab === 'audio' ? 'audio' : 'video'));
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && $('optionsSheet').classList.contains('open')) toggleOptions(false);
+  });
 
   
   const btnTour = $('btnStartTour');
@@ -634,26 +626,27 @@ function bindEvents() {
     });
   }
 
-  const ezPaste = $('ezPasteBtn');
-  if (ezPaste) {
-    ezPaste.addEventListener('click', async () => {
-      try {
-        const text = await navigator.clipboard.readText();
-        if (text && text.trim()) {
-          $('ezUrl').value = text.trim();
-          onLinkInput('ezUrl');
-          toast('Link pasted from clipboard');
-        }
-      } catch {
-        $('ezUrl').focus();
+  $('btnPaste').addEventListener('click', async () => {
+    try {
+      const text = await navigator.clipboard.readText();
+      if (text && text.trim()) {
+        const current = $('urlInput').value.trim();
+        $('urlInput').value = current ? `${current}\n${text.trim()}` : text.trim();
+        onLinkInput('urlInput');
       }
-    });
-  }
-
-  // Un solo testo condiviso: incollare in Easy lo mostra anche in Advanced.
-  for (const id of ['ezUrl', 'urlInput']) {
-    if ($(id)) $(id).addEventListener('input', () => onLinkInput(id));
-  }
+    } catch {
+      /* appunti non leggibili */
+    }
+    $('urlInput').focus();
+  });
+  $('urlInput').addEventListener('input', () => onLinkInput('urlInput'));
+  // Invio scarica; Maiusc+Invio va a capo per incollare piu` link.
+  $('urlInput').addEventListener('keydown', (event) => {
+    if (event.key === 'Enter' && !event.shiftKey) {
+      event.preventDefault();
+      startDownload();
+    }
+  });
 
   $('btnCloseError').addEventListener('click', closeError);
   $('btnErrorDismiss').addEventListener('click', closeError);
@@ -670,22 +663,6 @@ function bindEvents() {
   });
   $('errorModal').addEventListener('click', (event) => {
     if (event.target === $('errorModal')) closeError();
-  });
-  $('ezChangeFolder').addEventListener('click', () => pickFolder('video'));
-  $('ezQuality').addEventListener('change', () => {
-    $('quality').value = $('ezQuality').value;
-  });
-  document.querySelectorAll('.ez-choice').forEach((button) => {
-    button.addEventListener('click', () => setEzFormat(button.dataset.ezFormat));
-  });
-  $('ezUrl').addEventListener('keydown', (event) => {
-    if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
-      event.preventDefault();
-      startDownload('ez');
-    }
-  });
-  $('quality').addEventListener('change', () => {
-    if ($('ezQuality')) $('ezQuality').value = $('quality').value;
   });
   $('btnClearDone').addEventListener('click', clearDone);
   $('btnUpdateYtdlp').addEventListener('click', updateYtdlp);
@@ -836,7 +813,7 @@ function bindEvents() {
     stopMusicPreview();
     state.music = null;
     renderMusic();
-    toast('Music track removed');
+    toast('Musica rimossa');
   });
 
   $('exportFormat').addEventListener('change', syncExportMode);
@@ -848,7 +825,7 @@ function bindEvents() {
   video.addEventListener('error', () => {
     if (!selectedClip()) return;
     $('previewBadge').hidden = false;
-    $('previewBadge').textContent = 'PREVIEW NOT AVAILABLE';
+    $('previewBadge').textContent = 'ANTEPRIMA NON DISPONIBILE';
   });
 
   document.addEventListener('keydown', (event) => {
@@ -968,7 +945,7 @@ function bindEvents() {
     }
     // Riordino di una clip o drag interno: nessun avviso.
     if (dragClipId || !external) return;
-    toast('Unsupported file: use "+ Clip" or choose it manually', 'err');
+    toast('File non supportato: usa "+ Clip" o sceglilo a mano', 'err');
   });
 }
 
@@ -1069,59 +1046,41 @@ function setTab(tab) {
   state.currentTab = tab === 'audio' ? 'audio' : 'video';
   $('tabVideo').className = state.currentTab === 'video' ? 'tab active' : 'tab';
   $('tabAudio').className = state.currentTab === 'audio' ? 'tab active' : 'tab';
+  $('tabVideo').setAttribute('aria-pressed', String(state.currentTab === 'video'));
+  $('tabAudio').setAttribute('aria-pressed', String(state.currentTab === 'audio'));
   $('videoSettings').style.display = state.currentTab === 'video' ? '' : 'none';
   $('audioSettings').style.display = state.currentTab === 'audio' ? '' : 'none';
-  renderEzPanel();
+  $('qualityChip').hidden = state.currentTab === 'audio';
+  $('audioFormatChip').hidden = state.currentTab !== 'audio';
+  renderFolderChip();
 }
 
-/* ============================= EASY MODE ============================= */
+/* ============================ ALTRE OPZIONI ============================ */
 
-function applyMode(mode, options = {}) {
-  state.mode = mode === 'advanced' ? 'advanced' : 'easy';
-  const easy = state.mode === 'easy';
-  document.body.classList.toggle('ez-mode', easy);
-  const toggle = $('modeToggle');
-  if (toggle) {
-    toggle.textContent = easy ? 'Advanced mode' : 'Easy mode';
-    toggle.title = easy ? 'Show all advanced settings' : 'Switch to the simple screen';
+function toggleOptions(force) {
+  const sheet = $('optionsSheet');
+  const open = typeof force === 'boolean' ? force : !sheet.classList.contains('open');
+  sheet.classList.toggle('open', open);
+  sheet.setAttribute('aria-hidden', String(!open));
+  $('optionsBackdrop').hidden = !open;
+  $('btnMoreOptions').setAttribute('aria-expanded', String(open));
+  if (open) {
+    const first = sheet.querySelector('input, select, button');
+    if (first) first.focus({ preventScroll: true });
+  } else {
+    $('btnMoreOptions').focus({ preventScroll: true });
   }
-  if (easy && state.view !== 'download') switchView('download');
-  if (!options.silent) {
-    try {
-      localStorage.setItem(MODE_KEY, state.mode);
-    } catch {
-      /* il browser interno potrebbe bloccare lo storage */
-    }
-  }
-  renderEzPanel();
-  renderLinkInfo();
 }
 
-function toggleMode() {
-  applyMode(state.mode === 'easy' ? 'advanced' : 'easy');
-}
-
-function setEzFormat(format) {
-  setTab(format === 'audio' ? 'audio' : 'video');
-  if (format === 'video' && $('ezQuality')) $('quality').value = $('ezQuality').value;
-}
-
-function renderEzPanel() {
-  if (!state.mode) return;
-  const easy = state.mode === 'easy';
-  if (!easy) return;
-  const format = state.currentTab === 'audio' ? 'audio' : 'video';
-  document.querySelectorAll('.ez-choice').forEach((button) => {
-    button.classList.toggle('active', button.dataset.ezFormat === format);
-  });
-  if ($('ezQuality')) {
-    $('ezQuality').value = $('quality').value;
-  }
-  if ($('ezQualityRow')) $('ezQualityRow').style.display = format === 'audio' ? 'none' : '';
-  if ($('ezFolderPath')) {
-    $('ezFolderPath').textContent = state.settings.downloadsDir || state.downloadsDir || 'Downloads';
-    $('ezFolderPath').title = $('ezFolderPath').textContent;
-  }
+/** Cartella in uso, mostrata in breve nel chip sotto il link. */
+function renderFolderChip() {
+  const chip = $('folderChipPath');
+  if (!chip) return;
+  const input = state.currentTab === 'audio' ? $('outputDirAudio') : $('outputDir');
+  const full = (input && input.value.trim()) || state.settings.downloadsDir || state.downloadsDir || '';
+  const parts = full.split(/[\\/]+/).filter(Boolean);
+  chip.textContent = parts.length ? parts.slice(-2).join(' › ') : 'Download';
+  $('folderChip').title = full ? `Salva in ${full}. Clic per cambiare.` : 'Cambia cartella';
 }
 
 function renderEngineInfo(defaults) {
@@ -1130,20 +1089,20 @@ function renderEngineInfo(defaults) {
   const ffmpeg = binaries.ffmpeg || {};
 
   const ytdlpLabel = $('ytdlpVersion');
-  ytdlpLabel.textContent = ytdlp.version || (ytdlp.path ? 'ready' : 'not found');
+  ytdlpLabel.textContent = ytdlp.version || (ytdlp.path ? 'pronto' : 'non trovato');
   ytdlpLabel.classList.toggle('bad', !ytdlp.path);
 
   const fullFfmpegVersion = String(ffmpeg.version || '');
   const ffmpegVersion = (fullFfmpegVersion.match(/ffmpeg version (\d+(?:\.\d+)*)/i) || [])[1];
   const ffmpegLabel = $('ffmpegVersion');
-  ffmpegLabel.textContent = ffmpegVersion || fullFfmpegVersion || (ffmpeg.path ? 'ready' : 'not found');
+  ffmpegLabel.textContent = ffmpegVersion || fullFfmpegVersion || (ffmpeg.path ? 'pronto' : 'non trovato');
   ffmpegLabel.title = fullFfmpegVersion;
   ffmpegLabel.classList.toggle('bad', !ffmpeg.path);
 
   const dot = $('statusDot');
   const ready = Boolean(ytdlp.path && ffmpeg.path);
   dot.classList.toggle('error', !ready);
-  dot.title = ready ? 'Local engines ready' : 'yt-dlp or FFmpeg not found';
+  dot.title = ready ? 'Motori locali pronti' : 'yt-dlp o FFmpeg non trovato';
 }
 
 /* ============================ DOWNLOADER ============================ */
@@ -1177,10 +1136,10 @@ function renderDirs() {
   for (const [id, value, fallback] of rows) {
     const element = $(id);
     if (!element) continue;
-    if (!value) element.textContent = 'Default';
-    else element.textContent = value === fallback ? `${value} (default)` : value;
+    if (!value) element.textContent = 'Predefinita';
+    else element.textContent = value === fallback ? `${value} (predefinita)` : value;
   }
-  renderEzPanel();
+  renderFolderChip();
 }
 
 async function persistFolderInput(which) {
@@ -1236,13 +1195,13 @@ async function saveFolder(key, value) {
 async function applyFolder(which, folder) {
   const key = FOLDER_TARGETS[which];
   if (!key) return;
-  if (await saveFolder(key, folder)) toast('Folder updated');
+  if (await saveFolder(key, folder)) toast('Cartella aggiornata');
 }
 
 async function resetFolder(which) {
   const key = FOLDER_TARGETS[which];
   if (!key) return;
-  if (await saveFolder(key, '')) toast('Default folder restored');
+  if (await saveFolder(key, '')) toast('Cartella predefinita ripristinata');
 }
 
 /** Riempe "Cookie da browser" con i browser e i profili realmente installati. */
@@ -1262,7 +1221,7 @@ async function hydrateCookieBrowsers() {
 
   const auto = document.createElement('option');
   auto.value = '';
-  auto.textContent = 'All browsers (automatic)';
+  auto.textContent = 'Tutti i browser (automatico)';
   select.appendChild(auto);
 
   for (const browser of found) {
@@ -1332,24 +1291,19 @@ function collectSettings() {
   };
 }
 
-async function startDownload(source = 'advanced') {
-  const easy = source === 'ez';
-  const input = easy ? $('ezUrl') : $('urlInput');
+async function startDownload() {
+  const input = $('urlInput');
   const raw = input.value.trim();
   if (!raw) {
-    toast('Paste a link first', 'err');
+    toast('Incolla prima un link', 'err');
+    input.focus();
     return;
   }
 
   const urls = raw.split(/[\s,]+/).map((value) => value.trim()).filter(Boolean);
   if (!urls.length) {
-    toast('Enter at least one valid link', 'err');
+    toast('Incolla almeno un link valido', 'err');
     return;
-  }
-
-  if (easy) {
-    $('quality').value = $('ezQuality').value;
-    setTab(state.currentTab);
   }
 
   let settings = collectSettings();
@@ -1365,26 +1319,24 @@ async function startDownload(source = 'advanced') {
     }
   }
 
-  const button = easy ? $('ezDownloadBtn') : $('dlBtn');
-  const originalLabel = easy ? 'Download' : 'Download';
+  const button = $('dlBtn');
   button.disabled = true;
-  button.textContent = 'Starting...';
+  button.textContent = 'Avvio…';
 
   try {
-    const jobs = await api.startDownloads({ urls, settings });
+    await api.startDownloads({ urls, settings });
     setLinkValue('');
-    toast(`${jobs.length} ${jobs.length === 1 ? 'download' : 'downloads'} queued`);
     await refreshJobs();
   } catch (error) {
     const message = errorMessage(error);
-    if (/paste a link|at least one valid link|maximum 20 links/i.test(message)) {
+    if (/incolla|link valido|al massimo 20 link|paste a link|at least one valid link|maximum 20 links/i.test(message)) {
       toast(message, 'err');
     } else {
       showError(explainError(message, urls[0]));
     }
   } finally {
     button.disabled = false;
-    button.textContent = originalLabel;
+    button.textContent = 'Scarica';
   }
 }
 
@@ -1395,9 +1347,9 @@ function onJobUpdate(job) {
 
   if (previous && previous.status !== job.status) {
     if (job.status === 'done') {
-      toast(`Completed: ${job.title || shortenUrl(job.url)}`);
+      toast(`Salvato: ${job.title || shortenUrl(job.url)}`);
     } else if (job.status === 'error') {
-      const info = job.errorInfo || explainError(job.error || 'Download failed', job.url);
+      const info = job.errorInfo || explainError(job.error || 'Download non riuscito', job.url);
       // Una playlist puo` far fallire molti brani: il popup si apre una volta
       // sola e le altre schede restano con il messaggio in linea.
       if (!state.errorShown.has(job.id) && !$('errorModal').classList.contains('open')) {
@@ -1426,12 +1378,40 @@ async function refreshJobs() {
 
 function jobStatusLabel(status) {
   return {
-    queued: 'Queued',
-    running: 'Downloading',
-    done: 'Completed',
-    error: 'Failed',
-    cancelled: 'Cancelled',
+    queued: 'In coda',
+    running: 'In download',
+    done: 'Salvato',
+    error: 'Non riuscito',
+    cancelled: 'Annullato',
   }[status] || status;
+}
+
+/** Nome leggibile del sito di un download. */
+function jobSiteLabel(job) {
+  if (job.source === 'spotify') return 'Spotify';
+  const info = linkInfoOf(job.url);
+  if (info && info.serviceLabel) return info.serviceLabel;
+  if (job.site && !/^generic$/i.test(job.site)) return job.site;
+  try {
+    return new URL(job.url).hostname.replace(/^www\./, '');
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * Miniatura con le proporzioni vere: verticale per TikTok e Shorts, tonda per
+ * l'audio. Finche' la copertina non arriva resta un riquadro colorato.
+ */
+function jobThumbHtml(job) {
+  const audio = (job.files || []).some((file) => /\.(mp3|m4a|opus|flac|wav|aac|ogg)$/i.test(file.name || ''))
+    || job.source === 'spotify';
+  const aspect = Number(job.aspect) || 0;
+  const shape = audio ? 'audio' : aspect && aspect < 0.9 ? 'tall' : aspect && aspect < 1.2 ? 'square' : 'wide';
+  let hue = 0;
+  for (const char of String(job.url || job.id)) hue = (hue * 31 + char.charCodeAt(0)) % 360;
+  const image = job.thumb ? `<img src="${esc(job.thumb)}" alt="" loading="lazy" draggable="false">` : '';
+  return `<div class="job-thumb ${shape}" style="--hue:${hue}">${image}</div>`;
 }
 
 function jobCardHtml(job, compact = false) {
@@ -1441,60 +1421,68 @@ function jobCardHtml(job, compact = false) {
   const percent = clamp(Number(job.progress) || 0, 0, 100);
   const title = job.title || shortenUrl(job.url);
   const id = esc(job.id);
+  const info = job.errorInfo;
 
   const meta = [];
-  if (job.playlist && job.linkKind === 'playlist' && job.playlistTotal) meta.push(`${job.playlistTotal} items`);
+  if (status === 'done') meta.push('<em class="ok">Salvato</em>');
+  else if (status === 'error') meta.push(`<em class="bad">${esc((info && info.title) || 'Non riuscito')}</em>`);
+  else if (status === 'cancelled') meta.push('<em>Annullato</em>');
+  const site = jobSiteLabel(job);
+  if (site) meta.push(`<span>${esc(site)}</span>`);
+  if (job.playlist && job.linkKind === 'playlist' && job.playlistTotal) meta.push(`<span>${job.playlistTotal} elementi</span>`);
   if (status === 'running') {
-    meta.push(`${percent.toFixed(0)}%`);
-    if (job.size) meta.push(esc(job.size));
-    if (job.speed) meta.push(esc(job.speed));
-    if (job.eta) meta.push(`ETA ${esc(job.eta)}`);
+    meta.push(`<span>${percent.toFixed(0)}%${job.size ? ` di ${esc(job.size)}` : ''}</span>`);
+    if (job.speed) meta.push(`<span>${esc(job.speed)}${job.eta ? ` · ancora ${esc(job.eta)}` : ''}</span>`);
   }
-  if (job.note && !failed) meta.push(esc(job.note));
-  if (status === 'queued' && !meta.length) meta.push('Waiting for a free slot');
+  if (job.note && !failed) meta.push(`<span>${esc(job.note)}</span>`);
+  if (status === 'queued' && !job.note) meta.push('<span>In attesa di un posto libero</span>');
+  if (status === 'done' && job.files && job.files.length === 1) meta.push(`<span>${fmtBytes(job.files[0].size)}</span>`);
 
-  const files = (job.files || []).map((file) => [
-    '<div class="job-file">',
-    `<span class="job-file-name" title="${esc(file.path)}">${esc(file.name)}</span>`,
-    `<span class="job-file-size">${fmtBytes(file.size)}</span>`,
-    `<button class="btn-sm" data-action="editor" data-path="${esc(file.path)}" title="Open in the editor">Edit</button>`,
-    `<button class="btn-sm" data-action="reveal" data-path="${esc(file.path)}" title="Show in folder">Show</button>`,
-    '</div>',
-  ].join('')).join('');
+  const files = (job.files || []).length > 1
+    ? (job.files || []).map((file) => [
+      '<div class="job-file">',
+      `<span class="job-file-name" title="${esc(file.path)}">${esc(file.name)}</span>`,
+      `<span class="job-file-size">${fmtBytes(file.size)}</span>`,
+      `<button class="btn-sm" data-action="reveal" data-path="${esc(file.path)}" title="Mostra nella cartella">Mostra</button>`,
+      '</div>',
+    ].join('')).join('')
+    : '';
 
-  const info = job.errorInfo;
-  const errorBox = status === 'cancelled'
-    ? ''
-    : info
-      ? `<div class="job-error"><strong>${esc(info.title)}</strong><p>${esc(info.hint || info.message)}</p></div>`
-      : job.error
-        ? `<div class="job-error"><p>${esc(job.error)}</p></div>`
-        : '';
+  const why = status === 'error'
+    ? `<div class="job-why">${esc((info && (info.hint || info.message)) || job.error || '')}</div>`
+    : '';
 
   const actions = [];
-  if (active) actions.push(`<button class="btn-sm btn-cancel" data-action="cancel" data-id="${id}">Cancel</button>`);
+  if (active) actions.push(`<button class="btn-sm" data-action="cancel" data-id="${id}">Annulla</button>`);
   if (status === 'error' && info && info.action === 'login' && info.account) {
-    actions.push(`<button class="btn-sm btn-primary" data-action="signin" data-account="${esc(info.account)}" data-id="${id}">Sign in to ${esc(info.serviceLabel || 'the site')}</button>`);
+    actions.push(`<button class="btn-sm btn-primary" data-action="signin" data-account="${esc(info.account)}" data-id="${id}">Accedi a ${esc(info.serviceLabel || 'questo sito')}</button>`);
   }
-  if (failed) actions.push(`<button class="btn-sm" data-action="retry" data-id="${id}">Try again</button>`);
-  if (status === 'error') actions.push(`<button class="btn-sm" data-action="explain" data-id="${id}">Details</button>`);
-  if (status === 'done') actions.push(`<button class="btn-sm" data-action="reveal-job" data-id="${id}">Open folder</button>`);
-  // Per i falliti il log si apre dai dettagli dell'errore.
-  if (status !== 'error') actions.push(`<button class="btn-sm btn-quiet" data-action="log" data-id="${id}">Log</button>`);
+  if (failed) actions.push(`<button class="btn-sm" data-action="retry" data-id="${id}">Riprova</button>`);
+  if (status === 'error') actions.push(`<button class="btn-sm btn-quiet" data-action="explain" data-id="${id}">Dettagli</button>`);
+  if (status === 'done' && job.files && job.files.length) {
+    const last = job.files[job.files.length - 1];
+    actions.push(`<button class="btn-sm" data-action="reveal-job" data-id="${id}">Mostra nella cartella</button>`);
+    if (job.files.length === 1) {
+      actions.push(`<button class="btn-sm btn-quiet" data-action="editor" data-path="${esc(last.path)}" title="Apri nell'editor">Modifica</button>`);
+      actions.push(`<button class="btn-sm btn-primary" data-action="open-file" data-path="${esc(last.path)}">Apri</button>`);
+    }
+  }
+  if (status !== 'error') actions.push(`<button class="btn-sm btn-quiet btn-log" data-action="log" data-id="${id}" title="Registro di yt-dlp">Registro</button>`);
 
   return [
     `<div class="job-card ${status}${compact ? ' job-card-child' : ''}" data-key="${id}">`,
-    '<div class="job-header">',
-    `<span class="job-url" title="${esc(job.url)}">${esc(title)}</span>`,
-    job.playlist && job.linkKind === 'playlist' ? '<span class="job-group-tag">Playlist</span>' : '',
-    `<span class="job-status ${status}">${jobStatusLabel(status)}</span>`,
-    '</div>',
-    status === 'running' ? `<div class="progress-bar"><div class="progress-fill" style="width:${percent}%"></div></div>` : '',
-    meta.length ? `<div class="job-meta">${meta.join(' · ')}</div>` : '',
+    jobThumbHtml(job),
+    '<div class="job-main">',
+    `<div class="job-title" title="${esc(job.url)}">${esc(title)}</div>`,
+    `<div class="job-meta">${meta.join('')}</div>`,
+    status === 'running' || status === 'queued'
+      ? `<div class="progress-bar${status === 'queued' ? ' waiting' : ''}"><div class="progress-fill" style="width:${percent}%"></div></div>`
+      : '',
     job.warning ? `<div class="job-warning">${esc(job.warning)}</div>` : '',
-    errorBox,
     files ? `<div class="job-files">${files}</div>` : '',
+    '</div>',
     `<div class="job-actions">${actions.join('')}</div>`,
+    why,
     '</div>',
   ].join('');
 }
@@ -1546,7 +1534,7 @@ function renderJobs() {
   $('btnClearDone').hidden = !finished;
 
   if (!jobs.length) {
-    paintJobs(container, '<div class="empty-state"><strong>No downloads yet</strong><span>Paste a link and press Download. Progress and finished files show up here.</span></div>');
+    paintJobs(container, '<div class="empty-state"><strong>Ancora niente qui</strong><span>Incolla un link e premi Scarica: qui vedi l\'avanzamento e i file salvati.</span></div>');
     return;
   }
 
@@ -1605,7 +1593,7 @@ function onJobsClick(event) {
     openLog(button.dataset.id);
   } else if (action === 'explain') {
     const job = state.jobs.get(button.dataset.id);
-    if (job) showError(job.errorInfo || explainError(job.error || 'Download failed', job.url), { jobId: job.id });
+    if (job) showError(job.errorInfo || explainError(job.error || 'Download non riuscito', job.url), { jobId: job.id });
   } else if (action === 'retry') {
     retryJob(button.dataset.id);
   } else if (action === 'signin') {
@@ -1620,6 +1608,8 @@ function onJobsClick(event) {
     if (state.collapsedPlaylists.has(name)) state.collapsedPlaylists.delete(name);
     else state.collapsedPlaylists.add(name);
     renderJobs();
+  } else if (action === 'open-file') {
+    api.openPath(button.dataset.path);
   } else if (action === 'reveal-job') {
     const job = state.jobs.get(button.dataset.id);
     if (job && job.files && job.files.length) api.reveal(job.files[job.files.length - 1].path);
@@ -1632,17 +1622,17 @@ async function cancelJob(id) {
   const job = state.jobs.get(id);
   const label = job ? job.title || shortenUrl(job.url) : '';
   const confirmed = await openConfirm({
-    title: 'Cancel this download?',
+    title: 'Annullare il download?',
     message: label
-      ? `"${label}" will stop and the partial file will be deleted.`
-      : 'The download will stop and the partial file will be deleted.',
-    confirmLabel: 'Cancel download',
-    keepLabel: 'Keep downloading',
+      ? `"${label}" si ferma e il file parziale viene eliminato.`
+      : 'Il download si ferma e il file parziale viene eliminato.',
+    confirmLabel: 'Annulla il download',
+    keepLabel: 'Continua il download',
   });
   if (!confirmed) return;
   try {
     await api.cancelDownload(id);
-    toast('Download cancelled');
+    toast('Download annullato');
     await refreshJobs();
   } catch (error) {
     toast(errorMessage(error), 'err');
@@ -1661,7 +1651,7 @@ async function clearDone() {
 
 async function openLog(id) {
   state.logJobId = id;
-  $('modalTitle').textContent = 'Download log';
+  $('modalTitle').textContent = 'Registro del download';
   $('logBox').textContent = '';
   $('logModal').classList.add('open');
   $('logModal').setAttribute('aria-hidden', 'false');
@@ -1675,14 +1665,14 @@ async function loadLog(id) {
   try {
     const job = await api.getJob(id);
     if (!job) {
-      $('logBox').textContent = 'Download not found';
+      $('logBox').textContent = 'Download non trovato';
       return;
     }
-    $('modalTitle').textContent = `Log — ${job.title || shortenUrl(job.url)}`;
+    $('modalTitle').textContent = `Registro — ${job.title || shortenUrl(job.url)}`;
     const box = $('logBox');
     // Si segue la coda del log solo se l'utente non è risalito a leggere.
     const following = box.scrollHeight - box.scrollTop - box.clientHeight < 24;
-    box.textContent = (job.log || []).join('\n') || '(no output yet)';
+    box.textContent = (job.log || []).join('\n') || '(ancora nessun output)';
     if (following) box.scrollTop = box.scrollHeight;
   } catch (error) {
     $('logBox').textContent = errorMessage(error);
@@ -1702,13 +1692,13 @@ async function updateYtdlp() {
   state.updateBusy = true;
   const button = $('btnUpdateYtdlp');
   button.disabled = true;
-  $('updateStatus').textContent = 'Checking for a new version…';
+  $('updateStatus').textContent = 'Cerco una nuova versione…';
   try {
     const updated = await api.updateYtDlp();
     if (state.defaults) state.defaults.binaries.ytdlp = updated;
     renderEngineInfo(state.defaults);
-    const version = updated.version || 'latest version';
-    const message = updated.updated === false ? `yt-dlp is already up to date (${version})` : `yt-dlp updated to ${version}`;
+    const version = updated.version || 'ultima versione';
+    const message = updated.updated === false ? `yt-dlp è già aggiornato (${version})` : `yt-dlp aggiornato: ${version}`;
     $('updateStatus').textContent = message;
     toast(message);
   } catch (error) {
@@ -1725,7 +1715,7 @@ function onUpdateProgress(progress) {
   const percent = Number.isFinite(progress && progress.percent)
     ? `${Math.round(progress.percent * 100)}%`
     : fmtBytes(progress && progress.received);
-  $('updateStatus').textContent = `Updating yt-dlp... ${percent}`;
+  $('updateStatus').textContent = `Aggiorno yt-dlp... ${percent}`;
 }
 
 /* ============================== EDITOR ============================== */
@@ -1796,7 +1786,7 @@ function undoEditor() {
   state.future.push(editorSnapshot());
   const snapshot = state.history.pop();
   restoreEditor(snapshot);
-  toast('Change undone');
+  toast('Modifica annullata');
 }
 
 function redoEditor() {
@@ -1804,7 +1794,7 @@ function redoEditor() {
   state.history.push(editorSnapshot());
   const snapshot = state.future.pop();
   restoreEditor(snapshot);
-  toast('Change restored');
+  toast('Modifica ripristinata');
 }
 
 /* --------------------------- anteprima sequenza --------------------------- */
@@ -1855,7 +1845,7 @@ function stopMusicPreview() {
 
 function updatePreviewInfo(clip) {
   if (!clip) {
-    $('edSelection').textContent = 'No clip selected';
+    $('edSelection').textContent = 'Nessuna clip selezionata';
     return;
   }
   const duration = fmtTime((clip.out - clip.in) / (clip.speed || 1));
@@ -1901,7 +1891,7 @@ function startSequenceClip() {
       /* seek not available */
     }
     video.play().catch(() => {
-      toast('Preview not available for this format', 'err');
+      toast('Anteprima non disponibile per questo formato', 'err');
       stopPreview();
     });
   };
@@ -1925,7 +1915,7 @@ function startSequenceClip() {
 
 function playSequence() {
   if (!state.clips.length) {
-    toast('Add at least one clip to the timeline', 'err');
+    toast('Aggiungi almeno una clip alla timeline', 'err');
     return;
   }
   const start = state.clips.findIndex((clip) => clip.id === state.selectedId);
@@ -1948,11 +1938,11 @@ function seekPreview(delta) {
 function splitSelectedClip() {
   const clip = selectedClip();
   if (!clip) {
-    toast('Select a clip to split', 'err');
+    toast('Seleziona la clip da dividere', 'err');
     return;
   }
   if (clip.out - clip.in < 0.3) {
-    toast('Clip is too short to split', 'err');
+    toast('La clip è troppo corta per dividerla', 'err');
     return;
   }
   const video = $('edVideo');
@@ -1976,7 +1966,7 @@ function splitSelectedClip() {
   state.selectedId = second.id;
   renderEditor();
   loadPreview();
-  toast('Clip split at the playhead');
+  toast('Clip divisa al cursore');
 }
 
 function projectDuration() {
@@ -1988,7 +1978,7 @@ function projectDuration() {
 
 function updateEditorMeta() {
   const total = projectDuration();
-  const label = state.editorBusy > 0 ? 'Reading files…' : `${state.clips.length} clip · ${fmtTime(total)}`;
+  const label = state.editorBusy > 0 ? 'Lettura dei file…' : `${state.clips.length} clip · ${fmtTime(total)}`;
   $('editorMeta').textContent = label;
   $('timelineMeta').textContent = `${state.clips.length} clip · ${fmtTime(total)}`;
 }
@@ -2013,7 +2003,7 @@ async function addPathsToEditor(paths) {
     try {
       const info = await api.probeFile(filePath);
       if (!info || !(info.duration > 0.05)) {
-        throw new Error(`${info && info.name ? info.name : 'File'}: invalid duration`);
+        throw new Error(`${info && info.name ? info.name : 'File'}: durata non valida`);
       }
       const clip = {
         id: uid(),
@@ -2050,7 +2040,7 @@ async function addPathsToEditor(paths) {
       state.selectedId = clip.id;
       added += 1;
     } catch (error) {
-      toast(`Import: ${errorMessage(error)}`, 'err');
+      toast(`Importazione: ${errorMessage(error)}`, 'err');
     }
   }
 
@@ -2058,7 +2048,7 @@ async function addPathsToEditor(paths) {
   if (added) recordSnapshot(before);
   renderEditor();
   if (added && selectedClip()) loadPreview();
-  if (added) toast(`${added} ${added === 1 ? 'clip' : 'clips'} added to the timeline`);
+  if (added) toast(`${added} ${added === 1 ? 'clip aggiunta' : 'clip aggiunte'} alla timeline`);
 }
 
 const COLOR_DEFAULTS = {
@@ -2079,12 +2069,12 @@ const COLOR_PRESETS = {
 };
 
 const COLOR_LABELS = {
-  neutral: 'Neutral',
-  warm: 'Warm',
-  cool: 'Cool',
-  vivid: 'Vivid',
+  neutral: 'Neutro',
+  warm: 'Caldo',
+  cool: 'Freddo',
+  vivid: 'Vivace',
   cinema: 'Cinema',
-  mono: 'B&W',
+  mono: 'B/N',
 };
 
 const TOOL_NAMES = ['trim', 'color', 'transform', 'audio', 'resize', 'speed', 'snapshot', 'inspect'];
@@ -2151,14 +2141,14 @@ function clipEffectsTags(clip) {
   const tags = [];
   const rotate = ((Math.round(numberOr(clip.rotate, 0)) % 360) + 360) % 360;
   if (rotate) tags.push(`${rotate}°`);
-  if (clip.flipH) tags.push('flip H');
-  if (clip.flipV) tags.push('flip V');
+  if (clip.flipH) tags.push('specchio O');
+  if (clip.flipV) tags.push('specchio V');
   const zoom = clamp(numberOr(clip.zoom, 1) || 1, 0.2, 3);
   if (Math.abs(zoom - 1) > 0.01) tags.push(`${Math.round(zoom * 100)}%`);
   const color = clipColor(clip);
   const preset = colorPresetOf(color);
   if (preset && preset !== 'neutral') tags.push(COLOR_LABELS[preset]);
-  else if (!colorIsDefault(color)) tags.push('Color');
+  else if (!colorIsDefault(color)) tags.push('Colore');
   const speed = clamp(numberOr(clip.speed, 1) || 1, 0.5, 2);
   if (Math.abs(speed - 1) > 0.01) tags.push(`${speed}x`);
   return tags;
@@ -2229,7 +2219,7 @@ function renderEditor() {
 function renderTimeline() {
   const timeline = $('timeline');
   if (!state.clips.length) {
-    timeline.innerHTML = '<div class="timeline-empty">No clips: import a file or drop it here</div>';
+    timeline.innerHTML = '<div class="timeline-empty">Nessuna clip: importa un file o trascinalo qui</div>';
     return;
   }
 
@@ -2260,35 +2250,35 @@ function renderInspector() {
   if (!box) return;
 
   if (!clip) {
-    box.innerHTML = '<div class="muted">Select a clip to see technical details.</div>';
+    box.innerHTML = '<div class="muted">Seleziona una clip per vedere i dettagli tecnici.</div>';
     return;
   }
 
   const rows = [
     ['File', clip.name],
-    ['Duration', fmtTime(clip.duration)],
+    ['Durata', fmtTime(clip.duration)],
     [
       'Video',
       clip.hasVideo
         ? `${clip.width}×${clip.height} · ${(clip.fps || 0).toFixed(2)} fps · ${clip.videoCodec || '—'}`
-        : 'No video track',
+        : 'Nessuna traccia video',
     ],
     [
       'Audio',
       clip.hasAudio
-        ? `${clip.audioCodec || '—'} · ${clip.audioChannels || '?'} channels · ${Math.round((clip.audioSampleRate || 0) / 1000)} kHz`
-        : 'No audio track',
+        ? `${clip.audioCodec || '—'} · ${clip.audioChannels || '?'} canali · ${Math.round((clip.audioSampleRate || 0) / 1000)} kHz`
+        : 'Nessuna traccia audio',
     ],
-    ['Size', fmtBytes(clip.size) || '—'],
-    ['Selection', `${fmtTime(clip.in)} – ${fmtTime(clip.out)} (${fmtTime((clip.out - clip.in) / (clip.speed || 1))})`],
-    ['Effects', clipEffectsTags(clip).join(' · ') || 'None'],
-    ['Path', clip.path],
+    ['Dimensione', fmtBytes(clip.size) || '—'],
+    ['Selezione', `${fmtTime(clip.in)} – ${fmtTime(clip.out)} (${fmtTime((clip.out - clip.in) / (clip.speed || 1))})`],
+    ['Effetti', clipEffectsTags(clip).join(' · ') || 'Nessuno'],
+    ['Percorso', clip.path],
   ];
 
   box.innerHTML = rows
     .map(
       ([key, value]) =>
-        `<div class="inspect-row${key === 'Path' ? ' wide' : ''}"><span class="inspect-key">${key}</span><span class="inspect-val" title="${esc(value)}">${esc(value)}</span></div>`,
+        `<div class="inspect-row${key === 'Percorso' ? ' wide' : ''}"><span class="inspect-key">${key}</span><span class="inspect-val" title="${esc(value)}">${esc(value)}</span></div>`,
     )
     .join('');
 }
@@ -2313,7 +2303,7 @@ function refreshInspectorValues() {
     $('edFrame').textContent = 'F: 0';
     if ($('edScrub')) $('edScrub').value = '0';
     $('clipDuration').textContent = '0:00.0';
-    $('clipIndexLabel').textContent = 'no clip';
+    $('clipIndexLabel').textContent = 'nessuna clip';
     return;
   }
 
@@ -2347,7 +2337,7 @@ function refreshInspectorValues() {
   $('clipInValue').textContent = fmtTime(clip.in);
   $('clipOutValue').textContent = fmtTime(clip.out);
   $('clipDuration').textContent = fmtTime((clip.out - clip.in) / speed);
-  $('clipIndexLabel').textContent = `#${index + 1} of ${state.clips.length} · ${clip.name}`;
+  $('clipIndexLabel').textContent = `#${index + 1} di ${state.clips.length} · ${clip.name}`;
 
   setValueIfIdle('clipVolume', Math.round(clip.volume * 100));
   $('clipVolumeValue').textContent = `${Math.round(clip.volume * 100)}%`;
@@ -2391,15 +2381,15 @@ function refreshInspectorValues() {
   if (flipV) flipV.checked = Boolean(clip.flipV);
 
   const transform = [];
-  if (rotate) transform.push(`rotated ${rotate}°`);
-  if (clip.flipH) transform.push('flipped horizontally');
-  if (clip.flipV) transform.push('flipped vertically');
-  $('transformHint').textContent = transform.length ? `${transform.join(' · ')}.` : 'No rotation or flip.';
+  if (rotate) transform.push(`ruotata di ${rotate}°`);
+  if (clip.flipH) transform.push('specchiata in orizzontale');
+  if (clip.flipV) transform.push('specchiata in verticale');
+  $('transformHint').textContent = transform.length ? `${transform.join(' · ')}.` : 'Nessuna rotazione o specchiatura.';
 
   if ($('snapshotStatus')) {
     $('snapshotStatus').textContent = state.snapshotPath
-      ? `Last snapshot: ${state.snapshotName || state.snapshotPath}`
-      : 'The PNG is saved in Pictures\\MoliDowloader.';
+      ? `Ultimo fotogramma: ${state.snapshotName || state.snapshotPath}`
+      : 'Il PNG viene salvato in Immagini\\MoliDowloader.';
   }
 
   applyPreviewEffects();
@@ -2445,7 +2435,7 @@ function loadPreview() {
     video.load();
     $('previewEmpty').hidden = false;
     $('previewBadge').hidden = true;
-    $('edSelection').textContent = 'No clip selected';
+    $('edSelection').textContent = 'Nessuna clip selezionata';
     $('edTime').textContent = '00:00.0 / 00:00.0';
     refreshInspectorValues();
     return;
@@ -2499,7 +2489,7 @@ function updateVideoTime() {
 function stepFrame(delta) {
   const clip = selectedClip();
   if (!clip) {
-    toast('Select a clip', 'err');
+    toast('Seleziona una clip', 'err');
     return;
   }
   if (state.previewMode === 'sequence') stopPreview(false);
@@ -2545,8 +2535,8 @@ function onVideoTime() {
     state.previewIndex += 1;
     if (state.previewIndex >= state.clips.length) {
       stopPreview(false);
-      $('edSelection').textContent = 'End of timeline';
-      toast('Preview completed');
+      $('edSelection').textContent = 'Fine della timeline';
+      toast('Anteprima finita');
       return;
     }
     startSequenceClip();
@@ -2561,7 +2551,7 @@ function onVideoTime() {
 function playSelection() {
   const clip = selectedClip();
   if (!clip) {
-    toast('Select a clip', 'err');
+    toast('Seleziona una clip', 'err');
     return;
   }
   stopMusicPreview();
@@ -2585,7 +2575,7 @@ function playSelection() {
   state.previewStopAt = clip.out;
   updatePreviewInfo(clip);
   video.play().catch(() => {
-    toast('Preview not available for this format', 'err');
+    toast('Anteprima non disponibile per questo formato', 'err');
     state.previewStopAt = null;
   });
 }
@@ -2780,7 +2770,7 @@ function onInspectorClick(event) {
     } else {
       const video = $('edVideo');
       if (video.dataset.clipId !== clip.id || !Number.isFinite(video.currentTime)) {
-        toast('Load the clip in the player to use the playhead', 'err');
+        toast('Carica la clip nel lettore per usare il cursore', 'err');
         return;
       }
       if (action === 'in') {
@@ -2842,16 +2832,16 @@ function onInspectorClick(event) {
 async function captureSnapshot() {
   const clip = selectedClip();
   if (!clip) {
-    toast('Select a video clip', 'err');
+    toast('Seleziona una clip video', 'err');
     return;
   }
   if (!clip.hasVideo) {
-    toast('This clip has no video', 'err');
+    toast('Questa clip non ha video', 'err');
     return;
   }
   const video = $('edVideo');
   if (video.dataset.clipId !== clip.id || !video.videoWidth) {
-    toast('Wait for the frame to load', 'err');
+    toast('Aspetta che il fotogramma sia caricato', 'err');
     return;
   }
   if (video.readyState < 2) {
@@ -2869,7 +2859,7 @@ async function captureSnapshot() {
     });
   }
   if (video.readyState < 2) {
-    toast('Wait for the frame to load', 'err');
+    toast('Aspetta che il fotogramma sia caricato', 'err');
     return;
   }
 
@@ -2882,7 +2872,7 @@ async function captureSnapshot() {
     canvas.width = swapped ? height : width;
     canvas.height = swapped ? width : height;
     const context = canvas.getContext('2d');
-    if (!context) throw new Error('Canvas not available');
+    if (!context) throw new Error('Canvas non disponibile');
 
     context.fillStyle = '#000';
     context.fillRect(0, 0, canvas.width, canvas.height);
@@ -2900,15 +2890,15 @@ async function captureSnapshot() {
     const base = clip.name.replace(/\.[^.]+$/, '') || 'frame';
     const stamp = fmtTime(video.currentTime).replace(/[:.]/g, '-');
     const result = await api.saveSnapshot({ dataUrl, name: `${base}-${stamp}` });
-    if (!result || !result.ok) throw new Error('Save failed');
+    if (!result || !result.ok) throw new Error('Salvataggio non riuscito');
     state.snapshotPath = result.path;
     state.snapshotDir = result.dir || '';
     state.snapshotName = result.name;
-    $('snapshotStatus').textContent = `Saved: ${result.path}`;
+    $('snapshotStatus').textContent = `Salvato: ${result.path}`;
     $('snapshotResult').hidden = false;
-    toast('Frame saved');
+    toast('Fotogramma salvato');
   } catch (error) {
-    $('snapshotStatus').textContent = `Snapshot failed: ${errorMessage(error)}`;
+    $('snapshotStatus').textContent = `Cattura non riuscita: ${errorMessage(error)}`;
     toast(errorMessage(error), 'err');
   }
 }
@@ -2929,10 +2919,10 @@ function removeSelectedClip() {
 async function clearProject() {
   if (!state.clips.length && !state.music) return;
   const confirmed = await openConfirm({
-    title: 'Clear the timeline?',
-    message: 'Imported clips are not deleted from disk. You can undo this.',
-    confirmLabel: 'Clear timeline',
-    keepLabel: 'Keep',
+    title: 'Svuotare la timeline?',
+    message: 'Le clip importate restano sul disco. Puoi annullare con Ctrl+Z.',
+    confirmLabel: 'Svuota la timeline',
+    keepLabel: 'Annulla',
   });
   if (!confirmed) return;
   pushHistory();
@@ -2947,7 +2937,7 @@ async function clearProject() {
   state.lastExport = null;
   $('exportResult').hidden = true;
   $('exportBar').style.width = '0%';
-  $('exportStatus').textContent = 'Ready to export.';
+  $('exportStatus').textContent = 'Pronto per esportare.';
   renderEditor();
   loadPreview();
 }
@@ -3015,7 +3005,7 @@ async function addMusic() {
     const filePath = await api.pickAudio();
     if (!filePath) return;
     const info = await api.probeFile(filePath);
-    if (!info.hasAudio) throw new Error('The file has no audio');
+    if (!info.hasAudio) throw new Error('Il file non ha audio');
     pushHistory();
     state.music = {
       path: info.path,
@@ -3027,7 +3017,7 @@ async function addMusic() {
       loop: true,
     };
     renderMusic();
-    toast('Music track added');
+    toast('Musica aggiunta');
   } catch (error) {
     toast(errorMessage(error), 'err');
   }
@@ -3057,7 +3047,7 @@ function syncExportMode() {
 async function startExport() {
   if (state.exporting) return;
   if (!state.clips.length) {
-    toast('Add at least one clip to the timeline', 'err');
+    toast('Aggiungi almeno una clip alla timeline', 'err');
     return;
   }
 
@@ -3105,28 +3095,28 @@ async function startExport() {
   state.lastExport = null;
   $('exportResult').hidden = true;
   $('exportBar').style.width = '0%';
-  $('exportStatus').textContent = 'Preparing the timeline...';
+  $('exportStatus').textContent = 'Preparo la timeline...';
   setExportBusy(true);
 
   try {
     const result = await api.exportProject(project);
     if (result.canceled) {
-      $('exportStatus').textContent = 'Export cancelled.';
+      $('exportStatus').textContent = 'Esportazione annullata.';
       $('exportBar').style.width = '0%';
     } else if (result.ok) {
       state.lastExport = result.path;
       $('exportBar').style.width = '100%';
-      $('exportStatus').textContent = `Exported: ${result.name} (${fmtBytes(result.size)})`;
+      $('exportStatus').textContent = `Esportato: ${result.name} (${fmtBytes(result.size)})`;
       $('exportResult').hidden = false;
-      toast('Timeline exported successfully');
+      toast('Timeline esportata');
     }
   } catch (error) {
     const message = errorMessage(error);
-    if (/cancel/i.test(message)) {
-      $('exportStatus').textContent = 'Export cancelled.';
+    if (/cancel|annullat/i.test(message)) {
+      $('exportStatus').textContent = 'Esportazione annullata.';
       $('exportBar').style.width = '0%';
     } else {
-      $('exportStatus').textContent = `Error: ${message}`;
+      $('exportStatus').textContent = `Errore: ${message}`;
       toast(message, 'err');
     }
   } finally {
@@ -3138,13 +3128,13 @@ async function startExport() {
 function setExportBusy(busy) {
   $('btnExport').disabled = busy;
   $('btnExportTop').disabled = busy;
-  $('btnExport').textContent = busy ? 'Exporting...' : 'Export timeline';
+  $('btnExport').textContent = busy ? 'Esportazione...' : 'Esporta la timeline';
   $('btnCancelExport').hidden = !busy;
 }
 
 async function cancelExport() {
   if (!state.exporting) return;
-  $('exportStatus').textContent = 'Cancelling...';
+  $('exportStatus').textContent = 'Annullamento...';
   try {
     await api.cancelExport();
   } catch (error) {
@@ -3156,7 +3146,7 @@ function onExportProgress(progress) {
   if (!state.exporting) return;
   const percent = clamp((Number(progress.progress) || 0) * 100, 0, 100);
   $('exportBar').style.width = `${percent.toFixed(1)}%`;
-  $('exportStatus').textContent = `Exporting ${percent.toFixed(0)}% · ${fmtTime(progress.seconds || 0)} / ${fmtTime(progress.total || 0)}`;
+  $('exportStatus').textContent = `Esportazione ${percent.toFixed(0)}% · ${fmtTime(progress.seconds || 0)} / ${fmtTime(progress.total || 0)}`;
 }
 
 /* ============================= COMPRIMI ============================= */
@@ -3301,9 +3291,9 @@ const FALLBACK_COMPRESS_CATALOG = {
       id: 'libx265', label: 'H.265 / HEVC · x265 (software)', short: 'H.265 x265', family: 'x265', codec: 'hevc',
       hardware: false, containers: ['mp4', 'mkv'], defaultPreset: 'medium',
       presets: [
-        { value: 'ultrafast', label: 'Ultrafast' }, { value: 'veryfast', label: 'Very fast' },
-        { value: 'fast', label: 'Fast' }, { value: 'medium', label: 'Medium' },
-        { value: 'slow', label: 'Slow' }, { value: 'slower', label: 'Slower' }, { value: 'veryslow', label: 'Very slow' },
+        { value: 'ultrafast', label: 'Ultraveloce' }, { value: 'veryfast', label: 'Molto veloce' },
+        { value: 'fast', label: 'Veloce' }, { value: 'medium', label: 'Medio' },
+        { value: 'slow', label: 'Lento' }, { value: 'slower', label: 'Più lento' }, { value: 'veryslow', label: 'Lentissimo' },
       ],
       tunes: ['', 'film', 'animation', 'grain'], profiles: ['auto', 'main', 'main10'],
       quality: { min: 0, max: 51, step: 1, default: 24, label: 'CRF' }, twoPass: true,
@@ -3313,9 +3303,9 @@ const FALLBACK_COMPRESS_CATALOG = {
       id: 'libx264', label: 'H.264 / AVC · x264 (software)', short: 'H.264 x264', family: 'x264', codec: 'h264',
       hardware: false, containers: ['mp4', 'mkv'], defaultPreset: 'medium',
       presets: [
-        { value: 'ultrafast', label: 'Ultrafast' }, { value: 'veryfast', label: 'Very fast' },
-        { value: 'fast', label: 'Fast' }, { value: 'medium', label: 'Medium' },
-        { value: 'slow', label: 'Slow' }, { value: 'slower', label: 'Slower' }, { value: 'veryslow', label: 'Very slow' },
+        { value: 'ultrafast', label: 'Ultraveloce' }, { value: 'veryfast', label: 'Molto veloce' },
+        { value: 'fast', label: 'Veloce' }, { value: 'medium', label: 'Medio' },
+        { value: 'slow', label: 'Lento' }, { value: 'slower', label: 'Più lento' }, { value: 'veryslow', label: 'Lentissimo' },
       ],
       tunes: ['', 'film', 'animation', 'grain'], profiles: ['auto', 'baseline', 'main', 'high'],
       quality: { min: 0, max: 51, step: 1, default: 23, label: 'CRF' }, twoPass: true,
@@ -3325,8 +3315,8 @@ const FALLBACK_COMPRESS_CATALOG = {
       id: 'libvpx-vp9', label: 'VP9 · libvpx (software)', short: 'VP9', family: 'vp9', codec: 'vp9',
       hardware: false, containers: ['mkv', 'webm'], defaultPreset: '2',
       presets: [
-        { value: '0', label: '0 · maximum quality' }, { value: '2', label: '2 · balanced' },
-        { value: '4', label: '4' }, { value: '6', label: '6 · fast' }, { value: '8', label: '8 · maximum speed' },
+        { value: '0', label: '0 · qualità massima' }, { value: '2', label: '2 · bilanciato' },
+        { value: '4', label: '4' }, { value: '6', label: '6 · veloce' }, { value: '8', label: '8 · velocità massima' },
       ],
       tunes: [], profiles: ['auto', '0', '1', '2', '3'],
       quality: { min: 0, max: 63, step: 1, default: 32, label: 'CRF' }, twoPass: false,
@@ -3336,8 +3326,8 @@ const FALLBACK_COMPRESS_CATALOG = {
       id: 'libaom-av1', label: 'AV1 · libaom (software, lento)', short: 'AV1 libaom', family: 'aom', codec: 'av1',
       hardware: false, containers: ['mp4', 'mkv', 'webm'], defaultPreset: '6',
       presets: [
-        { value: '0', label: '0 · maximum quality' }, { value: '4', label: '4' },
-        { value: '6', label: '6 · balanced' }, { value: '8', label: '8 · maximum speed' },
+        { value: '0', label: '0 · qualità massima' }, { value: '4', label: '4' },
+        { value: '6', label: '6 · bilanciato' }, { value: '8', label: '8 · velocità massima' },
       ],
       tunes: [], profiles: ['auto', 'main'],
       quality: { min: 0, max: 63, step: 1, default: 30, label: 'CRF' }, twoPass: false,
@@ -3444,8 +3434,8 @@ function renderCompressSource() {
   const start = $('btnStartCompress');
 
   if (!source) {
-    name.textContent = 'No video selected';
-    meta.textContent = 'Choose a file or drop it here to start';
+    name.textContent = 'Nessun video selezionato';
+    meta.textContent = 'Scegli un file o trascinalo qui per iniziare';
     if (start) start.disabled = true;
     updateCompressVideoTrackSelect();
     return;
@@ -3473,7 +3463,7 @@ function updateCompressVideoTrackSelect() {
   if (!select) return;
   const source = state.compressSource;
   if (!source || !source.videoTracks.length) {
-    select.innerHTML = '<option value="0">Main</option>';
+    select.innerHTML = '<option value="0">Principale</option>';
     select.disabled = true;
     return;
   }
@@ -3481,7 +3471,7 @@ function updateCompressVideoTrackSelect() {
   select.disabled = source.videoTracks.length < 2;
   select.innerHTML = source.videoTracks
     .map((track) => {
-      const label = `${track.width}×${track.height} · ${track.codec.toUpperCase()}${track.default ? ' · default' : ''}`;
+      const label = `${track.width}×${track.height} · ${track.codec.toUpperCase()}${track.default ? ' · predefinita' : ''}`;
       return `<option value="${track.index}">${esc(label)}</option>`;
     })
     .join('');
@@ -3497,7 +3487,7 @@ function populateCompressEncoderSelect(preferredId) {
   const list = catalog.videoEncoders.filter((encoder) => encoder.containers.includes(container));
   const working = compressWorkingSet();
   if (!list.length) {
-    select.innerHTML = '<option value="">No encoder</option>';
+    select.innerHTML = '<option value="">Nessun encoder</option>';
     return;
   }
   const usable = (encoder) => !encoder.hardware || working.has(encoder.id);
@@ -3533,7 +3523,7 @@ function populateCompressEncoderSelect(preferredId) {
   const hardwareOptions = hardware
     .map((encoder) => {
       const available = working.has(encoder.id);
-      const suffix = available ? '' : ' · not available';
+      const suffix = available ? '' : ' · non disponibile';
       return `<option value="${encoder.id}" ${available ? '' : 'disabled'}>${esc(encoder.label)}${suffix}</option>`;
     })
     .join('');
@@ -3571,10 +3561,10 @@ function updateCompressEncoderUi({ resetQuality = true } = {}) {
 
   if (encoder.hardware) {
     const gpu = (state.compressSystem && state.compressSystem.gpus.find((item) => item.vendor === encoder.vendor)) || null;
-    note.textContent = `Forced rendering on ${gpu ? gpu.name : 'GPU'} · ${encoder.short}. No automatic software fallback.`;
+    note.textContent = `Codifica forzata su ${gpu ? gpu.name : 'GPU'} · ${encoder.short}. Nessun ripiego automatico sul software.`;
     note.className = 'encoder-note hw';
   } else {
-    note.textContent = `Encoding on CPU (${encoder.short}). If you enable "Force GPU", the best available hardware encoder is used.`;
+    note.textContent = `Codifica sulla CPU (${encoder.short}). Con "Forza la GPU" attivo si usa il miglior encoder hardware disponibile.`;
     note.className = 'encoder-note';
   }
 
@@ -3582,15 +3572,15 @@ function updateCompressEncoderUi({ resetQuality = true } = {}) {
   if (hwToggle) {
     hwToggle.disabled = !encoder.hardware;
     hwToggle.title = encoder.hardware
-      ? 'Hardware decoding (NVDEC/D3D11VA) with automatic software fallback if the format is unsupported.'
-      : 'Only available with a GPU encoder.';
+      ? 'Decodifica hardware (NVDEC/D3D11VA), con ripiego automatico sul software se il formato non è supportato.'
+      : 'Disponibile solo con un encoder GPU.';
   }
 
   const presetSelect = $('compressPreset');
   const currentPreset = presetSelect.value;
   presetSelect.innerHTML = encoder.presets.length
     ? encoder.presets.map((preset) => `<option value="${esc(preset.value)}">${esc(preset.label)}</option>`).join('')
-    : '<option value="">Default</option>';
+    : '<option value="">Predefinito</option>';
   if (encoder.presets.some((preset) => preset.value === currentPreset)) presetSelect.value = currentPreset;
   else if (encoder.defaultPreset) presetSelect.value = encoder.defaultPreset;
   presetSelect.disabled = !encoder.presets.length;
@@ -3715,16 +3705,16 @@ function syncCompressAudioCodecUi() {
   $('compressMerge').disabled = !hasAudio;
   const merge = $('compressMerge').checked;
   const hint = $('compressAudioHint');
-  if (!hasAudio) hint.textContent = 'The video has no audio: the output will be silent.';
+  if (!hasAudio) hint.textContent = 'Il video non ha audio: il file finale sarà muto.';
   else if (merge) {
-    hint.textContent = `${state.compressAudioSelected.size} selected tracks will be merged into one track. Adjust the volume next to each track.`;
+    hint.textContent = `${state.compressAudioSelected.size} tracce selezionate verranno unite in una sola. Regola il volume accanto a ogni traccia.`;
   } else if (passthrough) {
-    hint.textContent = `${state.compressAudioSelected.size} tracks kept without re-encoding.`;
+    hint.textContent = `${state.compressAudioSelected.size} tracce copiate senza ricodifica.`;
   } else {
-    hint.textContent = `${state.compressAudioSelected.size} tracks re-encoded to ${codec.toUpperCase()}.`;
+    hint.textContent = `${state.compressAudioSelected.size} tracce ricodificate in ${codec.toUpperCase()}.`;
   }
   if ($('compressLoudnorm') && $('compressLoudnorm').checked) {
-    hint.textContent += ' Volume normalized to −16 LUFS.';
+    hint.textContent += ' Volume normalizzato a −16 LUFS.';
   }
 }
 
@@ -3732,7 +3722,7 @@ function renderCompressAudioTracks() {
   const container = $('compressAudioTracks');
   const source = state.compressSource;
   if (!source || !source.audioTracks.length) {
-    container.innerHTML = '<div class="muted">No audio tracks.</div>';
+    container.innerHTML = '<div class="muted">Nessuna traccia audio.</div>';
     return;
   }
   const merge = $('compressMerge').checked;
@@ -3740,10 +3730,10 @@ function renderCompressAudioTracks() {
     .map((track) => {
       const selected = state.compressAudioSelected.has(track.index);
       const gain = state.compressGains[track.index] == null ? 100 : Math.round(state.compressGains[track.index] * 100);
-      const title = track.title || `Track ${track.order + 1}`;
+      const title = track.title || `Traccia ${track.order + 1}`;
       const meta = [
         track.codec.toUpperCase(),
-        `${track.channels} channels`,
+        `${track.channels} canali`,
         track.sampleRate ? `${Math.round(track.sampleRate / 1000)} kHz` : '',
         track.bitrate ? `${Math.round(track.bitrate / 1000)} kbps` : '',
       ]
@@ -3755,7 +3745,7 @@ function renderCompressAudioTracks() {
           <div class="track-title">${esc(title)}${track.language ? ` · ${esc(track.language)}` : ''}</div>
           <div class="track-meta">${esc(meta)}</div>
         </div>
-        ${track.default ? '<span class="track-badge default">default</span>' : ''}
+        ${track.default ? '<span class="track-badge default">predefinita</span>' : ''}
         ${merge ? `<span class="track-gain-wrap"><input class="track-gain" type="number" min="0" max="200" step="5" data-audio-gain="${track.index}" value="${gain}">%</span>` : ''}
       </label>`;
     })
@@ -3766,7 +3756,7 @@ function renderCompressSubtitleTracks() {
   const container = $('compressSubtitleTracks');
   const source = state.compressSource;
   if (!source || !source.subtitleTracks.length) {
-    container.innerHTML = '<div class="muted">No subtitle tracks.</div>';
+    container.innerHTML = '<div class="muted">Nessuna traccia di sottotitoli.</div>';
     return;
   }
   const targetContainer = compressContainer();
@@ -3775,16 +3765,16 @@ function renderCompressSubtitleTracks() {
       const compatible = targetContainer === 'mkv' || COMPRESS_TEXT_SUBS.has(track.codec);
       if (!compatible) state.compressSubtitleSelected.delete(track.index);
       const selected = state.compressSubtitleSelected.has(track.index);
-      const meta = [track.codec.toUpperCase(), track.language || '', track.forced ? 'forced' : '']
+      const meta = [track.codec.toUpperCase(), track.language || '', track.forced ? 'forzati' : '']
         .filter(Boolean)
         .join(' · ');
       return `<label class="track-row ${selected ? 'selected' : ''} ${compatible ? '' : 'disabled'}" data-sub-row="${track.index}">
         <input class="track-checkbox" type="checkbox" data-sub-index="${track.index}" ${selected ? 'checked' : ''} ${compatible ? '' : 'disabled'}>
         <div class="track-main">
-          <div class="track-title">${esc(track.title || `Subtitles ${track.order + 1}`)}</div>
+          <div class="track-title">${esc(track.title || `Sottotitoli ${track.order + 1}`)}</div>
           <div class="track-meta">${esc(meta)}</div>
         </div>
-        ${compatible ? '' : `<span class="track-badge warn">no ${esc(targetContainer.toUpperCase())}</span>`}
+        ${compatible ? '' : `<span class="track-badge warn">non in ${esc(targetContainer.toUpperCase())}</span>`}
       </label>`;
     })
     .join('');
@@ -3797,7 +3787,7 @@ function renderBurnSubtitleSelect() {
   const tracks = source ? source.subtitleTracks.filter((track) => track.text) : [];
   const previous = select.value;
   if (!tracks.length) {
-    select.innerHTML = '<option value="">No text subtitles</option>';
+    select.innerHTML = '<option value="">Nessun sottotitolo di testo</option>';
     select.disabled = true;
     if ($('compressBurnSubs').checked) {
       $('compressBurnSubs').checked = false;
@@ -3809,7 +3799,7 @@ function renderBurnSubtitleSelect() {
   select.innerHTML = tracks
     .map(
       (track) =>
-        `<option value="${track.index}">${esc(track.title || `Subtitles ${track.order + 1}`)}${track.language ? ` · ${esc(track.language)}` : ''}</option>`,
+        `<option value="${track.index}">${esc(track.title || `Sottotitoli ${track.order + 1}`)}${track.language ? ` · ${esc(track.language)}` : ''}</option>`,
     )
     .join('');
   if (tracks.some((track) => String(track.index) === previous)) select.value = previous;
@@ -3829,10 +3819,10 @@ function renderCompressTracks() {
   const hint = $('compressSubtitleHint');
   hint.textContent =
     container === 'mkv'
-      ? 'In MKV, subtitles are copied in full, including bitmap subtitles (PGS/DVD).'
+      ? 'In MKV i sottotitoli vengono copiati tutti, anche quelli bitmap (PGS/DVD).'
       : 'In ' +
         container.toUpperCase() +
-        ' only text subtitles are converted; bitmap subtitles are available only in MKV.';
+        ' si convertono solo i sottotitoli di testo; quelli bitmap restano disponibili solo in MKV.';
   const mergeToggle = $('compressMerge');
   mergeToggle.disabled = !(state.compressSource && state.compressSource.audioTracks.length);
   syncCompressAudioCodecUi();
@@ -3855,18 +3845,18 @@ function renderCompressGpuPanel() {
 
   if (state.compressScanning) {
     status.className = 'gpu-scan-status busy';
-    status.textContent = 'Testing hardware encoders (NVENC, Quick Sync, AMF, VideoToolbox)...';
+    status.textContent = 'Provo gli encoder hardware (NVENC, Quick Sync, AMF, VideoToolbox)...';
     list.innerHTML = '';
-    hint.textContent = 'Checking which encoders actually initialize on this machine.';
+    hint.textContent = 'Controllo quali encoder si avviano davvero su questo computer.';
     force.disabled = true;
     return;
   }
 
   if (state.compressScanError) {
     status.className = 'gpu-scan-status warn';
-    status.textContent = `Scan failed: ${state.compressScanError}`;
+    status.textContent = `Analisi non riuscita: ${state.compressScanError}`;
     list.innerHTML = '';
-    hint.textContent = 'You can still compress with software encoders.';
+    hint.textContent = 'Puoi comunque comprimere con gli encoder software.';
     force.disabled = true;
     force.checked = false;
     return;
@@ -3874,9 +3864,9 @@ function renderCompressGpuPanel() {
 
   if (!system) {
     status.className = 'gpu-scan-status';
-    status.textContent = 'No scan yet.';
+    status.textContent = 'Nessuna analisi ancora.';
     list.innerHTML = '';
-    hint.textContent = 'Press "Scan" to detect GPUs and hardware encoders.';
+    hint.textContent = 'Premi "Analizza" per trovare GPU ed encoder hardware.';
     force.disabled = true;
     return;
   }
@@ -3900,18 +3890,18 @@ function renderCompressGpuPanel() {
             </div>`,
           )
           .join('')
-      : '<div class="gpu-item"><div class="gpu-name">No GPU detected</div></div>') +
+      : '<div class="gpu-item"><div class="gpu-name">Nessuna GPU trovata</div></div>') +
     `<div class="gpu-chips">${workingChips.join('')}${failedChips.length && !workingChips.length ? failedChips.join('') : ''}</div>`;
 
   if (!gpus.length) {
     status.className = 'gpu-scan-status warn';
-    status.textContent = 'No GPU detected: the software encoder will be used.';
+    status.textContent = 'Nessuna GPU trovata: si userà l\'encoder software.';
   } else if (available) {
     status.className = 'gpu-scan-status ok';
-    status.textContent = `${working.size} hardware encoders ready: ${(system.working || []).join(', ')}`;
+    status.textContent = `${working.size} encoder hardware pronti: ${(system.working || []).join(', ')}`;
   } else {
     status.className = 'gpu-scan-status warn';
-    status.textContent = 'GPU found, but no hardware encoder can initialize. Update the drivers or use software.';
+    status.textContent = 'GPU trovata, ma nessun encoder hardware si avvia. Aggiorna i driver o usa il software.';
   }
 
   force.disabled = !available;
@@ -3919,12 +3909,12 @@ function renderCompressGpuPanel() {
   const encoder = currentCompressEncoder();
   if (encoder && encoder.hardware) {
     const gpu = gpus.find((item) => item.vendor === encoder.vendor);
-    hint.textContent = `Forced rendering: ${encoder.short} on ${gpu ? gpu.name : 'GPU'}.`;
+    hint.textContent = `Codifica forzata: ${encoder.short} su ${gpu ? gpu.name : 'GPU'}.`;
   } else if (force.checked && system.recommended) {
     const recommended = compressCatalogEncoder(system.recommended);
-    hint.textContent = `Recommended: ${recommended ? recommended.label : system.recommended}.`;
+    hint.textContent = `Consigliato: ${recommended ? recommended.label : system.recommended}.`;
   } else {
-    hint.textContent = 'Software rendering: choose a GPU encoder or enable "Force GPU".';
+    hint.textContent = 'Codifica software: scegli un encoder GPU o attiva "Forza la GPU".';
   }
 }
 
@@ -3933,7 +3923,7 @@ function updateCompressSummary() {
   if (!box || !state.compressCatalog) return;
   const encoder = currentCompressEncoder();
   if (!encoder) {
-    box.innerHTML = '<div class="muted">No encoder available.</div>';
+    box.innerHTML = '<div class="muted">Nessun encoder disponibile.</div>';
     return;
   }    const source = state.compressSource;
     const container = compressContainer();
@@ -3958,7 +3948,7 @@ function updateCompressSummary() {
   if (encoder.hardware) {
     rows.push(
       row(
-        'Decoding',
+        'Decodifica',
         $('compressHwAccel') && $('compressHwAccel').checked
           ? encoder.family === 'nvenc'
             ? 'GPU (NVDEC/CUDA)'
@@ -3967,11 +3957,11 @@ function updateCompressSummary() {
       ),
     );
   }
-  rows.push(row('Container', container.toUpperCase()));
-  if (mode === 'quality') rows.push(row('Quality', `${encoder.quality.label} ${quality}`));
-  else if (mode === 'twopass') rows.push(row('Bitrate', `${bitrate} kbps · 2 passes`));
+  rows.push(row('Contenitore', container.toUpperCase()));
+  if (mode === 'quality') rows.push(row('Qualità', `${encoder.quality.label} ${quality}`));
+  else if (mode === 'twopass') rows.push(row('Bitrate', `${bitrate} kbps · 2 passate`));
   else if (mode === 'target') {
-    rows.push(row('Size', `${Math.round(Number($('compressTarget').value) || 0)} MB target`));
+    rows.push(row('Dimensione', `${Math.round(Number($('compressTarget').value) || 0)} MB obiettivo`));
   } else rows.push(row('Bitrate', `${bitrate} kbps · ${mode.toUpperCase()}`));
   if ($('compressPreset').value) rows.push(row('Preset', $('compressPreset').value));
 
@@ -3979,41 +3969,41 @@ function updateCompressSummary() {
   const resolutionLabel =
     resolution === 'source'
       ? source && source.videoTracks[0]
-        ? `Original ${source.videoTracks[0].width}×${source.videoTracks[0].height}`
-        : 'Original'
+        ? `Originale ${source.videoTracks[0].width}×${source.videoTracks[0].height}`
+        : 'Originale'
       : resolution === 'custom'
         ? `${$('compressWidth').value || 'auto'}×${$('compressHeight').value || 'auto'}`
         : resolution;
-  rows.push(row('Resolution', resolutionLabel));
-  rows.push(row('FPS', $('compressFps').value === 'source' ? 'Original' : $('compressFps').value));
+  rows.push(row('Risoluzione', resolutionLabel));
+  rows.push(row('FPS', $('compressFps').value === 'source' ? 'Originale' : $('compressFps').value));
   rows.push(
     row(
       'Audio',
       source && source.audioTracks.length
         ? merge
-          ? `Mix of ${audioCount} tracks · ${audioCodec.toUpperCase()}`
-          : `${audioCount} tracks · ${audioCodec === 'copy' ? 'copy' : audioCodec.toUpperCase()}`
-        : 'No audio',
+          ? `Mix di ${audioCount} tracce · ${audioCodec.toUpperCase()}`
+          : `${audioCount} tracce · ${audioCodec === 'copy' ? 'copia' : audioCodec.toUpperCase()}`
+        : 'Nessun audio',
     ),
   );
   rows.push(
     row(
-      'Subtitles',
-      source && source.subtitleTracks.length ? `${state.compressSubtitleSelected.size} tracks` : 'None',
+      'Sottotitoli',
+      source && source.subtitleTracks.length ? `${state.compressSubtitleSelected.size} tracce` : 'Nessuno',
     ),
   );
   const output = $('compressOutput').value.trim();
-  rows.push(row('Output', output ? output.split(/[\\/]/).pop() : 'chosen on save'));
+  rows.push(row('File finale', output ? output.split(/[\\/]/).pop() : 'scelto al salvataggio'));
 
   const planEstimate = estimateCompressPlan();
   if (planEstimate && planEstimate.range.trimmed) {
-    rows.push(row('Trim', `${fmtTime(planEstimate.range.start)} → ${fmtTime(planEstimate.range.end)}`));
+    rows.push(row('Taglio', `${fmtTime(planEstimate.range.start)} → ${fmtTime(planEstimate.range.end)}`));
   }
   if (planEstimate) rows.push(row('Video', `${Math.round(planEstimate.videoKbps)} kbps`));
   if ($('compressLoudnorm') && $('compressLoudnorm').checked) rows.push(row('Volume', 'loudnorm −16 LUFS'));
-  if (planEstimate && planEstimate.burned) rows.push(row('Subtitles', 'burned into the video'));
-  if (planEstimate) rows.push(row('Estimate', `~${fmtBytes(planEstimate.bytes)}`));
-  if (state.compressBusy) rows.push(row('Progress', `${Math.round(state.compressPercent)}%`));
+  if (planEstimate && planEstimate.burned) rows.push(row('Sottotitoli', 'impressi nel video'));
+  if (planEstimate) rows.push(row('Stima', `~${fmtBytes(planEstimate.bytes)}`));
+  if (state.compressBusy) rows.push(row('Avanzamento', `${Math.round(state.compressPercent)}%`));
   box.innerHTML = rows.join('');
   updateCompressEstimate();
 }
@@ -4283,11 +4273,11 @@ function updateCompressEstimate() {
 
   if (!estimate) {
     size.textContent = '—';
-    sub.textContent = state.compressSource ? 'Complete the settings to see the estimate.' : 'Choose a video to see the estimate.';
+    sub.textContent = state.compressSource ? 'Completa le impostazioni per vedere la stima.' : 'Scegli un video per vedere la stima.';
     details.innerHTML = '';
     if (fill) fill.style.width = '0%';
     if (badge) badge.textContent = 'auto';
-    if (note) note.textContent = 'The estimate updates with every change and is approximate (±15%).';
+    if (note) note.textContent = 'La stima si aggiorna a ogni modifica ed è indicativa (±15%).';
     return;
   }
 
@@ -4296,24 +4286,24 @@ function updateCompressEstimate() {
   size.innerHTML = estimateSizeHtml(estimate.bytes);
   const percent = original ? (estimate.bytes / original) * 100 : 0;
   const delta = original ? 1 - estimate.bytes / original : null;
-  const deltaLabel = delta == null ? '' : ` · ${delta >= 0 ? '−' : '+'}${Math.abs(Math.round(delta * 100))}% vs original`;
+  const deltaLabel = delta == null ? '' : ` · ${delta >= 0 ? '−' : '+'}${Math.abs(Math.round(delta * 100))}% rispetto all'originale`;
   const rangeLabel = `${fmtBytes(estimate.bytes * 0.85)} – ${fmtBytes(estimate.bytes * 1.15)}`;
-  sub.textContent = `${original ? `Original ${fmtBytes(original)}` : 'Original size unknown'}${deltaLabel} · range ${rangeLabel}`;
+  sub.textContent = `${original ? `Originale ${fmtBytes(original)}` : 'Dimensione originale sconosciuta'}${deltaLabel} · intervallo ${rangeLabel}`;
 
   const modeLabels = {
     quality: `${estimate.encoder.quality.label} ${$('compressQuality').value}`,
     bitrate: 'VBR',
     cbr: 'CBR',
-    twopass: '2 passes',
-    target: `${estimate.targetMB} MB target`,
+    twopass: '2 passate',
+    target: `${estimate.targetMB} MB obiettivo`,
   };
   const rows = [
     ['Video', `${Math.round(estimate.videoKbps / 100) / 10} Mbps`],
-    ['Audio', estimate.audioKbps ? `${Math.round(estimate.audioKbps)} kbps` : 'none'],
-    ['Duration', fmtTime(estimate.duration)],
-    ['Resolution', `${estimate.geometry.width}×${estimate.geometry.height}`],
-    ['FPS', estimate.geometry.fps ? estimate.geometry.fps.toFixed(2).replace(/\.00$/, '') : 'original'],
-    ['Mode', modeLabels[estimate.mode] || estimate.mode],
+    ['Audio', estimate.audioKbps ? `${Math.round(estimate.audioKbps)} kbps` : 'nessuno'],
+    ['Durata', fmtTime(estimate.duration)],
+    ['Risoluzione', `${estimate.geometry.width}×${estimate.geometry.height}`],
+    ['FPS', estimate.geometry.fps ? estimate.geometry.fps.toFixed(2).replace(/\.00$/, '') : 'originale'],
+    ['Modalità', modeLabels[estimate.mode] || estimate.mode],
   ];
   details.innerHTML = rows
     .map(
@@ -4322,28 +4312,28 @@ function updateCompressEstimate() {
     )
     .join('');
   if (fill) fill.style.width = `${clamp(percent, 1, 100).toFixed(1)}%`;
-  if (badge) badge.textContent = percent ? `${Math.round(percent)}%` : 'estimate';
+  if (badge) badge.textContent = percent ? `${Math.round(percent)}%` : 'stima';
   if (note) {
     if (estimate.mode === 'target') {
-      note.textContent = `Video bitrate (${Math.round(estimate.videoKbps)} kbps) is calculated to fit within ${estimate.targetMB} MB${estimate.range.trimmed ? ' with the selected trim' : ''}.`;
+      note.textContent = `Il bitrate video (${Math.round(estimate.videoKbps)} kbps) è calcolato per stare in ${estimate.targetMB} MB${estimate.range.trimmed ? ' con il taglio scelto' : ''}.`;
     } else if (estimate.mode === 'quality') {
-      note.textContent = `Estimate based on resolution, fps, and quality (source ${Math.round(estimate.sourceKbps)} kbps): typical error is ±15-20%.`;
+      note.textContent = `Stima basata su risoluzione, fps e qualità (sorgente ${Math.round(estimate.sourceKbps)} kbps): l'errore tipico è ±15-20%.`;
     } else {
-      note.textContent = 'With a fixed bitrate the size depends mostly on duration: the estimate is accurate within a few percent.';
+      note.textContent = 'Con un bitrate fisso la dimensione dipende quasi solo dalla durata: la stima sbaglia di pochi punti percentuali.';
     }
   }
   const targetNote = $('compressTargetNote');
   if (targetNote) {
     targetNote.textContent =
       estimate.mode === 'target'
-        ? `Calculated video bitrate: ${Math.round(estimate.videoKbps)} kbps for ${estimate.targetMB} MB in ${fmtTime(estimate.duration)}.`
-        : 'The video bitrate is calculated from the duration to fit the chosen size.';
+        ? `Bitrate video calcolato: ${Math.round(estimate.videoKbps)} kbps per ${estimate.targetMB} MB in ${fmtTime(estimate.duration)}.`
+        : 'Il bitrate video si calcola dalla durata per stare nella dimensione scelta.';
   }
   const rangeNote = $('compressRangeNote');
   if (rangeNote) {
     rangeNote.textContent = estimate.range.trimmed
-      ? `Only ${fmtTime(estimate.range.start)} to ${fmtTime(estimate.range.end)} is compressed: ${fmtTime(estimate.range.duration)} of ${fmtTime(estimate.range.total)}.`
-      : `No trim: the whole video is compressed (${fmtTime(estimate.range.total)}).`;
+      ? `Si comprime solo da ${fmtTime(estimate.range.start)} a ${fmtTime(estimate.range.end)}: ${fmtTime(estimate.range.duration)} su ${fmtTime(estimate.range.total)}.`
+      : `Nessun taglio: si comprime tutto il video (${fmtTime(estimate.range.total)}).`;
   }
 }
 
@@ -4370,12 +4360,12 @@ function prefillCompressOutput() {
 async function loadCompressSource(filePath) {
   if (!filePath) return;
   if (state.compressBusy) {
-    toast('Wait for compression to finish', 'err');
+    toast('Aspetta che finisca la compressione', 'err');
     return;
   }
   try {
     const source = await api.probeCompress(filePath);
-    if (!source || !source.hasVideo) throw new Error('The file has no video track');
+    if (!source || !source.hasVideo) throw new Error('Il file non ha una traccia video');
     state.compressSource = source;
     state.compressAudioSelected = new Set(source.audioTracks.map((track) => track.index));
     state.compressSubtitleSelected = new Set(source.subtitleTracks.map((track) => track.index));
@@ -4384,14 +4374,14 @@ async function loadCompressSource(filePath) {
     const duration = Math.max(0, Number(source.duration) || 0);
     $('compressStart').max = String(Math.max(0, duration - 0.1));
     $('compressEnd').max = String(duration);
-    $('compressEnd').placeholder = `end of video (${fmtTime(duration)})`;
+    $('compressEnd').placeholder = `fine del video (${fmtTime(duration)})`;
     renderCompressSource();
     applyCompressPreset('balanced');
     prefillCompressOutput();
     updateCompressSummary();
-    toast(`Video loaded: ${source.name}`);
+    toast(`Video caricato: ${source.name}`);
   } catch (error) {
-    toast(`Open video: ${errorMessage(error)}`, 'err');
+    toast(`Apertura del video: ${errorMessage(error)}`, 'err');
   }
 }
 
@@ -4652,7 +4642,7 @@ function setCompressBusy(busy) {
   state.compressBusy = busy;
   const start = $('btnStartCompress');
   start.disabled = busy || !state.compressSource;
-  start.textContent = busy ? 'Compressing...' : 'Compress video';
+  start.textContent = busy ? 'Compressione...' : 'Comprimi il video';
   $('btnCancelCompress').hidden = !busy;
   $('compressOutput').disabled = busy;
 }
@@ -4660,20 +4650,20 @@ function setCompressBusy(busy) {
 async function startCompress() {
   if (state.compressBusy) return;
   if (!state.compressSource) {
-    toast('Choose a video to compress first', 'err');
+    toast('Scegli prima un video da comprimere', 'err');
     return;
   }
   const encoder = currentCompressEncoder();
   if (!encoder) {
-    toast('No encoder available', 'err');
+    toast('Nessun encoder disponibile', 'err');
     return;
   }
   if (encoder.hardware && !compressWorkingSet().has(encoder.id)) {
-    toast('GPU encoder unavailable: run a new scan', 'err');
+    toast('Encoder GPU non disponibile: rifai l\'analisi', 'err');
     return;
   }
   if ($('compressQualityMode').value === 'twopass' && !encoder.twoPass) {
-    toast('This encoder does not support two-pass', 'err');
+    toast('Questo encoder non supporta le due passate', 'err');
     return;
   }
 
@@ -4682,7 +4672,7 @@ async function startCompress() {
   $('compressBar').style.width = '0%';
   $('compressResult').hidden = true;
   $('compressResultText').hidden = true;
-  $('compressStatus').textContent = 'Preparing compression...';
+  $('compressStatus').textContent = 'Preparo la compressione...';
   setCompressBusy(true);
   updateCompressSummary();
 
@@ -4694,17 +4684,17 @@ async function startCompress() {
     });
     if (result && result.canceled) {
       $('compressBar').style.width = '0%';
-      $('compressStatus').textContent = 'Compression cancelled.';
+      $('compressStatus').textContent = 'Compressione annullata.';
     } else if (result && result.ok) {
       showCompressResult(result);
     }
   } catch (error) {
     const message = errorMessage(error);
-    if (/cancel/i.test(message)) {
+    if (/cancel|annullat/i.test(message)) {
       $('compressBar').style.width = '0%';
-      $('compressStatus').textContent = 'Compression cancelled.';
+      $('compressStatus').textContent = 'Compressione annullata.';
     } else {
-      $('compressStatus').textContent = `Error: ${message}`;
+      $('compressStatus').textContent = `Errore: ${message}`;
       toast(message, 'err');
     }
   } finally {
@@ -4720,25 +4710,25 @@ function showCompressResult(result) {
   $('compressOutput').value = result.path;
   const saved = result.saved != null ? ` · -${Math.round(result.saved * 100)}%` : '';
   const encoderLabel = result.encoderLabel || result.encoder || '';
-  $('compressStatus').textContent = `Completed: ${result.name} (${fmtBytes(result.size)}${saved})`;
+  $('compressStatus').textContent = `Completata: ${result.name} (${fmtBytes(result.size)}${saved})`;
   const details = [
     `${result.hardware ? 'GPU' : 'CPU'} · ${encoderLabel}`,
-    `decoding ${result.hwaccel ? (result.hwaccelMode === 'cuda' ? 'GPU (CUDA)' : 'GPU') : 'software'}`,
-    `duration ${fmtTime(result.duration)}`,
-    `${result.audioTracks} audio${result.mergedAudio ? ' (mixed)' : ''} · ${result.subtitleTracks} subtitles`,
+    `decodifica ${result.hwaccel ? (result.hwaccelMode === 'cuda' ? 'GPU (CUDA)' : 'GPU') : 'software'}`,
+    `durata ${fmtTime(result.duration)}`,
+    `${result.audioTracks} audio${result.mergedAudio ? ' (mixati)' : ''} · ${result.subtitleTracks} sottotitoli`,
   ];
-  if (result.sourceSize) details.push(`original ${fmtBytes(result.sourceSize)}`);
+  if (result.sourceSize) details.push(`originale ${fmtBytes(result.sourceSize)}`);
   if (result.warnings && result.warnings.length) details.push(...result.warnings);
   const text = $('compressResultText');
   text.textContent = details.join('\n');
   text.hidden = false;
   $('compressResult').hidden = false;
-  toast(`Video compressed · ${fmtBytes(result.size)}`);
+  toast(`Video compresso · ${fmtBytes(result.size)}`);
 }
 
 async function cancelCompress() {
   if (!state.compressBusy) return;
-  $('compressStatus').textContent = 'Cancelling...';
+  $('compressStatus').textContent = 'Annullamento...';
   try {
     await api.cancelCompress();
   } catch (error) {
@@ -4752,7 +4742,7 @@ function onCompressProgress(progress) {
     state.compressPercent = clamp(Number(progress.progress) * 100, 0, 100);
     $('compressBar').style.width = `${state.compressPercent.toFixed(1)}%`;
   }
-  const parts = [`Compression ${state.compressPercent.toFixed(0)}%`];
+  const parts = [`Compressione ${state.compressPercent.toFixed(0)}%`];
   if (progress && progress.pass === 2) parts.push('passata 2/2');
   if (progress && progress.seconds) parts.push(`${fmtTime(progress.seconds)} / ${fmtTime(progress.total)}`);
   if (progress && progress.speed && progress.speed !== 'N/A') parts.push(progress.speed);
@@ -4783,12 +4773,12 @@ async function pickCompressSource() {
 async function detectCompressCrop() {
   const source = state.compressSource;
   if (!source) {
-    toast('Choose a video first', 'err');
+    toast('Scegli prima un video', 'err');
     return;
   }
   const button = $('btnDetectCrop');
   if (button) button.disabled = true;
-  toast('Detecting black bars...');
+  toast('Cerco le bande nere...');
   try {
     const video = compressSourceVideo();
     const result = await api.detectCrop(
@@ -4807,9 +4797,9 @@ async function detectCompressCrop() {
     markCompressCustom();
     updateCompressSummary();
     if (!values.some(Boolean)) {
-      toast('No black bars detected');
+      toast('Nessuna banda nera trovata');
     } else {
-      toast(`Black bars: ${values[2]}/${values[3]} at the sides, ${values[0]}/${values[1]} top and bottom`);
+      toast(`Bande nere: ${values[2]}/${values[3]} ai lati, ${values[0]}/${values[1]} sopra e sotto`);
     }
   } catch (error) {
     toast(errorMessage(error), 'err');
@@ -4821,9 +4811,9 @@ async function detectCompressCrop() {
 /* ============================== INFO ============================== */
 
 const DEP_INFO = {
-  ytdlp: { label: 'yt-dlp', description: 'link downloads' },
-  ffmpeg: { label: 'FFmpeg', description: 'encoding and conversion' },
-  ffprobe: { label: 'ffprobe', description: 'media analysis' },
+  ytdlp: { label: 'yt-dlp', description: 'download dai link' },
+  ffmpeg: { label: 'FFmpeg', description: 'codifica e conversione' },
+  ffprobe: { label: 'ffprobe', description: 'analisi dei file' },
 };
 
 function bindInfoEvents() {
@@ -4891,7 +4881,7 @@ function renderInfoSystem() {
   if (!box) return;
   const info = state.info;
   if (!info) {
-    box.innerHTML = `<div class="muted">${state.infoLoading ? 'Reading system information...' : 'Information not available.'}</div>`;
+    box.innerHTML = `<div class="muted">${state.infoLoading ? 'Leggo le informazioni di sistema...' : 'Informazioni non disponibili.'}</div>`;
     return;
   }
   const system = info.system || {};
@@ -4900,17 +4890,17 @@ function renderInfoSystem() {
   const badge = $('infoAppBadge');
   if (badge) badge.textContent = `v${versions.app || '?'}`;
 
-  const memory = (bytes) => (Number(bytes) ? fmtBytes(bytes) : 'n/a');
+  const memory = (bytes) => (Number(bytes) ? fmtBytes(bytes) : 'n/d');
   const rows = [
-    ['Application', `MoliDowloader ${versions.app || ''}`.trim()],
-    ['System', `${system.type || system.platform || ''} ${system.release || ''} · ${system.arch || ''}`.trim()],
-    ['CPU', `${system.cpuModel || 'n/a'} · ${system.cpuCores || 0} thread`],
-    ['RAM', `${memory(system.totalMemory)} total · ${memory(system.freeMemory)} free`],
-    ['Uptime', fmtUptime(system.uptime || 0)],
-    ['Electron', versions.electron || 'n/a'],
-    ['Chromium', versions.chrome || 'n/a'],
-    ['Node', versions.node || 'n/a'],
-    ['Data folder', paths.userData || 'n/a'],
+    ['Applicazione', `MoliDowloader ${versions.app || ''}`.trim()],
+    ['Sistema', `${system.type || system.platform || ''} ${system.release || ''} · ${system.arch || ''}`.trim()],
+    ['CPU', `${system.cpuModel || 'n/d'} · ${system.cpuCores || 0} thread`],
+    ['RAM', `${memory(system.totalMemory)} totali · ${memory(system.freeMemory)} liberi`],
+    ['Acceso da', fmtUptime(system.uptime || 0)],
+    ['Electron', versions.electron || 'n/d'],
+    ['Chromium', versions.chrome || 'n/d'],
+    ['Node', versions.node || 'n/d'],
+    ['Cartella dei dati', paths.userData || 'n/d'],
   ];
   box.innerHTML = rows
     .map(
@@ -4943,14 +4933,14 @@ function renderInfoDeps() {
         ? '<span class="dep-badge busy">download</span>'
         : entry.path
           ? '<span class="dep-badge ok">ok</span>'
-          : '<span class="dep-badge missing">missing</span>';
+          : '<span class="dep-badge missing">mancante</span>';
       const version = entry.path
-        ? shortVersion(entry.version) || 'unknown version'
-        : 'not installed';
-      const source = entry.path ? (entry.source === 'system' ? 'system' : 'bundled') : '';
+        ? shortVersion(entry.version) || 'versione sconosciuta'
+        : 'non installato';
+      const source = entry.path ? (entry.source === 'system' ? 'di sistema' : 'incluso') : '';
       const meta = [info.description, version, source, entry.path || ''].filter(Boolean).join(' · ');
       const action = `<button class="btn-sm" data-dep-action="${key}" ${downloading ? 'disabled' : ''}>${
-        entry.path ? 'Update' : 'Download'
+        entry.path ? 'Aggiorna' : 'Scarica'
       }</button>`;
       return `<div class="dep-row">
         <div class="dep-main">
@@ -4966,9 +4956,9 @@ function renderInfoDeps() {
   const bar = $('depsBar');
   if (status) {
     if (downloading) {
-      status.textContent = `${state.depsMessage || `Downloading ${DEP_INFO[downloading].label}…`} ${state.depsPercent ? `· ${state.depsPercent}%` : ''}`;
+      status.textContent = `${state.depsMessage || `Scarico ${DEP_INFO[downloading].label}…`} ${state.depsPercent ? `· ${state.depsPercent}%` : ''}`;
     } else {
-      status.textContent = state.depsMessage || 'yt-dlp, FFmpeg, and ffprobe are checked at startup.';
+      status.textContent = state.depsMessage || 'yt-dlp, FFmpeg e ffprobe vengono controllati all\'avvio.';
     }
   }
   if (bar) bar.style.width = `${downloading ? state.depsPercent : 0}%`;
@@ -4982,14 +4972,14 @@ function renderInfoGpu() {
 
   if (state.infoScanning || state.compressScanning) {
     status.className = 'gpu-scan-status busy';
-    status.textContent = 'Testing hardware encoders...';
+    status.textContent = 'Provo gli encoder hardware...';
     list.innerHTML = '';
     chips.innerHTML = '';
     return;
   }
   if (state.compressScanError) {
     status.className = 'gpu-scan-status warn';
-    status.textContent = `Scan failed: ${state.compressScanError}`;
+    status.textContent = `Analisi non riuscita: ${state.compressScanError}`;
     list.innerHTML = '';
     chips.innerHTML = '';
     return;
@@ -4997,7 +4987,7 @@ function renderInfoGpu() {
   const system = state.compressSystem;
   if (!system) {
     status.className = 'gpu-scan-status';
-    status.textContent = 'No scan yet.';
+    status.textContent = 'Nessuna analisi ancora.';
     list.innerHTML = '';
     chips.innerHTML = '';
     return;
@@ -5007,10 +4997,10 @@ function renderInfoGpu() {
   const working = system.working || [];
   status.className = `gpu-scan-status ${gpus.length ? 'ok' : 'warn'}`;
   status.textContent = gpus.length
-    ? `${gpus.length} GPU${gpus.length > 1 ? 's' : ''} detected · ${
-        working.length ? `${working.length} hardware encoders verified` : 'no hardware encoder verified'
+    ? `${gpus.length} GPU ${gpus.length > 1 ? 'trovate' : 'trovata'} · ${
+        working.length ? `${working.length} encoder hardware verificati` : 'nessun encoder hardware verificato'
       }`
-    : 'No GPU detected.';
+    : 'Nessuna GPU trovata.';
 
   list.innerHTML = gpus.length
     ? gpus
@@ -5021,7 +5011,7 @@ function renderInfoGpu() {
           </div>`,
         )
         .join('')
-    : '<div class="muted">No dedicated GPU detected.</div>';
+    : '<div class="muted">Nessuna GPU dedicata trovata.</div>';
 
   const workingChips = working.map((id) => {
     const encoder = compressCatalogEncoder(id);
@@ -5055,25 +5045,25 @@ function renderInfoRecommended() {
   const badge = $('infoRecommendedBadge');
   if (!box) return;
   if (!state.compressCatalog) {
-    box.innerHTML = '<div class="muted">Catalogo encoder not available.</div>';
+    box.innerHTML = '<div class="muted">Catalogo degli encoder non disponibile.</div>';
     return;
   }
   if (!state.compressSystem) {
-    box.innerHTML = '<div class="muted">Press "Scan" to get settings suitable for this machine.</div>';
+    box.innerHTML = '<div class="muted">Premi "Analizza" per avere le impostazioni adatte a questo computer.</div>';
     if (badge) badge.textContent = 'auto';
     return;
   }
   const config = infoRecommendedConfig();
   const encoder = config.encoder;
   if (badge) badge.textContent = config.hardware ? 'gpu' : 'cpu';
-  const qualityLabel = encoder && encoder.quality ? encoder.quality.label : 'Quality';
+  const qualityLabel = encoder && encoder.quality ? encoder.quality.label : 'Qualità';
   const rows = [
     ['Encoder', encoder ? encoder.short : config.encoderId],
     [qualityLabel, String(config.quality)],
     ['Preset', config.preset || 'auto'],
-    ['Container', 'MP4 (H.264/HEVC)'],
-    ['Resolution', '1080p · no upscaling'],
-    ['Decoding', config.hardware ? 'GPU with automatic fallback' : 'Software'],
+    ['Contenitore', 'MP4 (H.264/HEVC)'],
+    ['Risoluzione', '1080p · senza ingrandire'],
+    ['Decodifica', config.hardware ? 'GPU con ripiego automatico' : 'Software'],
     ['Audio', 'AAC 128 kbps'],
   ];
   box.innerHTML = rows
@@ -5101,7 +5091,7 @@ async function applyInfoRecommended() {
   if (!state.compressCatalog) await loadCompressCatalog();
   const config = infoRecommendedConfig();
   if (!config.encoder) {
-    toast('No encoder available', 'err');
+    toast('Nessun encoder disponibile', 'err');
     return;
   }
   switchView('compress');
@@ -5122,7 +5112,7 @@ async function applyInfoRecommended() {
   markCompressCustom();
   applyCompressOutputExtension();
   updateCompressSummary();
-  toast('Recommended settings applied');
+  toast('Impostazioni consigliate applicate');
 }
 
 function onDepsProgress(progress) {
@@ -5133,7 +5123,7 @@ function onDepsProgress(progress) {
   state.depsPercent = progress.percent == null ? state.depsPercent : Math.round(clamp(progress.percent, 0, 1) * 100);
   const received = fmtBytes(progress.received);
   const total = fmtBytes(progress.total);
-  state.depsMessage = `Downloading ${DEP_INFO[tool] ? DEP_INFO[tool].label : tool}`;
+  state.depsMessage = `Scarico ${DEP_INFO[tool] ? DEP_INFO[tool].label : tool}`;
   if (received) state.depsMessage += ` · ${received}${total ? `/${total}` : ''}`;
   renderInfoDeps();
 }
@@ -5143,7 +5133,7 @@ async function downloadDependency(tool) {
   if (!DEP_INFO[key] || state.depsDownloading) return;
   state.depsDownloading = key;
   state.depsPercent = 0;
-  state.depsMessage = `Downloading ${DEP_INFO[key].label} from GitHub`;
+  state.depsMessage = `Scarico ${DEP_INFO[key].label} da GitHub`;
   renderInfoDeps();
   try {
     const result = await api.downloadDep(key);
@@ -5154,11 +5144,11 @@ async function downloadDependency(tool) {
       state.defaults = { ...(state.defaults || {}), binaries: result.binaries };
       renderEngineInfo(state.defaults);
     }
-    state.depsMessage = `${DEP_INFO[key].label} ready.`;
-    toast(`${DEP_INFO[key].label} installed`);
+    state.depsMessage = `${DEP_INFO[key].label} pronto.`;
+    toast(`${DEP_INFO[key].label} installato`);
     await refreshInfo();
   } catch (error) {
-    state.depsMessage = `Download failed: ${errorMessage(error)}`;
+    state.depsMessage = `Download non riuscito: ${errorMessage(error)}`;
     toast(`Download ${DEP_INFO[key].label}: ${errorMessage(error)}`, 'err');
   } finally {
     state.depsDownloading = null;
@@ -5175,20 +5165,20 @@ function onUpdateStatus(info) {
   if (info.isPortable !== undefined) state.isPortable = Boolean(info.isPortable);
   renderUpdate();
   if (info.state === 'portable-available' && info.version) {
-    toast(`New version v${info.version} available! Download the updated portable edition.`);
+    toast(`C'è la nuova versione v${info.version}: scarica la versione portatile aggiornata.`);
   } else if (
     info.state === 'downloaded' &&
     info.version &&
     (!previous || previous.state !== 'downloaded' || previous.version !== info.version)
   ) {
-    toast(`Update v${info.version} ready: restart to install it`);
+    toast(`Aggiornamento v${info.version} pronto: riavvia per installarlo`);
   }
 }
 
 function fmtClock(timestamp) {
   const date = new Date(Number(timestamp));
   if (!Number.isFinite(date.getTime())) return '';
-  return date.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' });
+  return date.toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' });
 }
 
 function renderUpdate() {
@@ -5203,60 +5193,60 @@ function renderUpdate() {
   const current = info.currentVersion || (state.info && state.info.versions && state.info.versions.app) || '';
   const percent = clamp(Number(info.percent) || 0, 0, 100);
   const busy = ['checking', 'downloading', 'installing'].includes(info.state);
-  let text = 'Automatic check every 6 hours.';
+  let text = 'Controllo automatico ogni 6 ore.';
   let label = 'auto';
   let badgeClass = 'panel-badge';
 
   switch (info.state) {
     case 'checking':
-      text = 'Checking for updates...';
-      label = 'checking';
+      text = 'Cerco aggiornamenti...';
+      label = 'controllo';
       break;
     case 'available':
-      text = `v${info.version || '?'} available · downloading...`;
-      label = 'new';
+      text = `v${info.version || '?'} disponibile · download in corso...`;
+      label = 'nuova';
       badgeClass = 'panel-badge new';
       break;
     case 'downloading':
-      text = `Downloading v${info.version || '?'} · ${Math.round(percent)}%`;
+      text = `Scarico la v${info.version || '?'} · ${Math.round(percent)}%`;
       if (info.bytesPerSecond) text += ` · ${fmtBytes(info.bytesPerSecond)}/s`;
       label = `${Math.round(percent)}%`;
       break;
     case 'portable-available':
-      text = `New version v${info.version || '?'} available for download.`;
-      label = 'portable';
+      text = `La nuova versione v${info.version || '?'} si può scaricare.`;
+      label = 'portatile';
       badgeClass = 'panel-badge new';
       break;
     case 'downloaded':
-      text = `v${info.version || '?'} ready. Restart to apply update.`;
-      label = 'ready';
+      text = `v${info.version || '?'} pronta. Riavvia per aggiornare.`;
+      label = 'pronta';
       badgeClass = 'panel-badge new';
       break;
     case 'installing':
-      text = 'Restarting to install update...';
-      label = 'installing';
+      text = 'Riavvio per installare l\'aggiornamento...';
+      label = 'installazione';
       break;
     case 'current': {
       const checked = fmtClock(info.lastCheckedAt);
-      text = `You are up to date${current ? ` · v${current}` : ''}${checked ? ` · checked at ${checked}` : ''}.`;
-      label = 'up to date';
+      text = `Hai l'ultima versione${current ? ` · v${current}` : ''}${checked ? ` · controllato alle ${checked}` : ''}.`;
+      label = 'aggiornata';
       break;
     }
     case 'error':
-      text = `Check failed: ${info.message || 'network error'}`;
-      label = 'error';
+      text = `Controllo non riuscito: ${info.message || 'errore di rete'}`;
+      label = 'errore';
       badgeClass = 'panel-badge err';
       break;
     case 'dev':
-      text = info.message || 'Automatic updates run in the packaged app.';
+      text = info.message || 'Gli aggiornamenti automatici funzionano solo nell\'app installata.';
       label = 'dev';
       break;
     default:
       if (state.isPortable || info.isPortable) {
-        text = 'Portable version: updates are downloaded from the releases page.';
-        label = 'portable';
+        text = 'Versione portatile: gli aggiornamenti si scaricano dalla pagina delle release.';
+        label = 'portatile';
       } else {
-        text = 'Automatic check every 6 hours.';
+        text = 'Controllo automatico ogni 6 ore.';
         label = 'auto';
       }
       break;
@@ -5270,13 +5260,13 @@ function renderUpdate() {
   if (install) {
     if (info.state === 'portable-available') {
       install.hidden = false;
-      install.textContent = 'Download Portable';
+      install.textContent = 'Scarica la versione portatile';
       install.onclick = () => {
         api.openExternal(info.portableUrl || 'https://molinays.github.io/MoliDownloader/portable.html');
       };
     } else {
       install.hidden = info.state !== 'downloaded';
-      install.textContent = 'Restart and update';
+      install.textContent = 'Riavvia e aggiorna';
       install.onclick = () => installUpdate();
     }
   }
@@ -5297,7 +5287,7 @@ async function installUpdate() {
   if (!api) return;
   try {
     const result = await api.installUpdate();
-    if (!result || !result.ok) toast('No update ready to install', 'err');
+    if (!result || !result.ok) toast('Nessun aggiornamento pronto da installare', 'err');
   } catch (error) {
     toast(errorMessage(error), 'err');
   }
@@ -5309,24 +5299,24 @@ async function installUpdate() {
    ========================================= */
 const TOUR_STEPS = [
   {
-    targetId: 'ezUrl',
-    title: 'Paste any link',
-    desc: 'Paste a video, song, or playlist link here (YouTube, TikTok, Spotify, Instagram, Twitch, and 1000+ others).',
+    targetId: 'urlInput',
+    title: 'Incolla un link',
+    desc: 'Video, brani o playlist da YouTube, TikTok, Instagram, Spotify, Twitch e altri 1000 siti. Invio per scaricare, Maiusc+Invio per aggiungere un altro link.',
   },
   {
-    targetId: 'modeToggle',
-    title: 'Easy or Advanced mode',
-    desc: 'Use Easy mode for quick 1-click downloads, or switch to Advanced mode for multi-link queues, custom resolutions, and subtitles.',
+    targetId: 'btnMoreOptions',
+    title: 'Altre opzioni',
+    desc: 'Cartelle, sottotitoli, playlist intere e gli accessi ai siti che chiedono il login, come TikTok e Instagram.',
   },
   {
     targetSelector: '.view-tabs',
-    title: 'Editor & GPU Compressor',
-    desc: 'Beyond downloading: trim and arrange your clips in the built-in Editor, or compress videos using GPU hardware acceleration.',
+    title: 'Editor e compressione',
+    desc: 'Taglia e unisci le clip nell\'editor, oppure comprimi i video con la scheda video del computer.',
   },
   {
     targetId: 'statusDot',
-    title: '100% Local engines',
-    desc: 'yt-dlp and FFmpeg run on your computer. Downloaded files are saved straight to your folders.',
+    title: 'Tutto sul tuo computer',
+    desc: 'yt-dlp e FFmpeg girano in locale e i file finiscono direttamente nelle tue cartelle.',
   },
 ];
 
@@ -5360,24 +5350,23 @@ function showTourStep(index) {
   if (step.targetId) {
     target = $(step.targetId);
     // In Advanced il campo di Easy mode esiste ma non si vede.
-    if (step.targetId === 'ezUrl' && (!target || !target.offsetParent)) target = $('urlInput');
+
   } else if (step.targetSelector) {
     target = document.querySelector(step.targetSelector);
   }
-  // In Easy mode le tab sono nascoste: si indica il pulsante che le mostra.
-  if (target && !target.getClientRects().length) target = $('modeToggle');
+  if (target && !target.getClientRects().length) target = $('urlInput');
 
   overlay.setAttribute('aria-hidden', 'false');
   overlay.classList.add('visible');
 
-  $('tourStepBadge').textContent = `Step ${index + 1} of ${TOUR_STEPS.length}`;
+  $('tourStepBadge').textContent = `Passo ${index + 1} di ${TOUR_STEPS.length}`;
   $('tourCardTitle').textContent = step.title;
   $('tourCardDesc').textContent = step.desc;
 
   const prevBtn = $('btnTourPrev');
   const nextBtn = $('btnTourNext');
   if (prevBtn) prevBtn.style.display = index === 0 ? 'none' : 'inline-flex';
-  if (nextBtn) nextBtn.textContent = index === TOUR_STEPS.length - 1 ? 'Start using app' : 'Next';
+  if (nextBtn) nextBtn.textContent = index === TOUR_STEPS.length - 1 ? 'Inizia' : 'Avanti';
 
   if (target) target.scrollIntoView({ block: 'nearest' });
   overlay.classList.add('no-target');
@@ -5468,7 +5457,7 @@ function bindCompressEvents() {
         updateCompressEncoderUi({ resetQuality: false });
       } else {
         $('forceGpu').checked = false;
-        toast('No GPU encoder available', 'err');
+        toast('Nessun encoder GPU disponibile', 'err');
       }
     } else if (currentCompressEncoder() && currentCompressEncoder().hardware) {
       const fallback = compressFallbackEncoder(compressContainer(), 'libx265');

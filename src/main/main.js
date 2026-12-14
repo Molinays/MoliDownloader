@@ -90,7 +90,9 @@ function removeStaleTempDirs() {
     return;
   }
   for (const name of names) {
-    if (!/^molidowloader-[0-9a-f]{8}-/.test(name)) continue;
+    // Cartelle dei download interrotti, miniature della coda e copie dei
+    // database dei cookie lette per riconoscere gli accessi.
+    if (!/^molidowloader-(?:[0-9a-f]{8}-|thumbs$|cookies-)/.test(name)) continue;
     fs.rm(path.join(os.tmpdir(), name), { recursive: true, force: true }, () => {});
   }
 }
@@ -226,7 +228,7 @@ function registerIpc() {
   ipcMain.handle('dialog:pickFolder', async (event, current) => {
     const win = BrowserWindow.fromWebContents(event.sender);
     const result = await dialog.showOpenDialog(win, {
-      title: 'Choose the output folder',
+      title: 'Scegli la cartella di destinazione',
       defaultPath: current && typeof current === 'string' ? current : defaultDownloads(),
       properties: ['openDirectory', 'createDirectory'],
     });
@@ -237,17 +239,17 @@ function registerIpc() {
   ipcMain.handle('dialog:pickMedia', async (event) => {
     const win = BrowserWindow.fromWebContents(event.sender);
     const result = await dialog.showOpenDialog(win, {
-      title: 'Import video or audio clips',
+      title: 'Importa clip video o audio',
       properties: ['openFile', 'multiSelections'],
       filters: [
         {
-          name: 'Video and audio',
+          name: 'Video e audio',
           extensions: [
             'mp4', 'mkv', 'mov', 'webm', 'avi', 'm4v', 'mpeg', 'mpg', 'ts', 'flv',
             'mp3', 'm4a', 'wav', 'flac', 'ogg', 'opus', 'aac', 'wma',
           ],
         },
-        { name: 'All files', extensions: ['*'] },
+        { name: 'Tutti i file', extensions: ['*'] },
       ],
     });
     if (result.canceled) return [];
@@ -257,11 +259,11 @@ function registerIpc() {
   ipcMain.handle('dialog:pickAudio', async (event) => {
     const win = BrowserWindow.fromWebContents(event.sender);
     const result = await dialog.showOpenDialog(win, {
-      title: 'Choose a music track',
+      title: 'Scegli la musica',
       properties: ['openFile'],
       filters: [
         { name: 'Audio', extensions: ['mp3', 'm4a', 'wav', 'flac', 'ogg', 'opus', 'aac', 'wma'] },
-        { name: 'All files', extensions: ['*'] },
+        { name: 'Tutti i file', extensions: ['*'] },
       ],
     });
     if (result.canceled || !result.filePaths.length) return null;
@@ -271,14 +273,14 @@ function registerIpc() {
   ipcMain.handle('dialog:pickCompressSource', async (event) => {
     const win = BrowserWindow.fromWebContents(event.sender);
     const result = await dialog.showOpenDialog(win, {
-      title: 'Choose the video to compress',
+      title: 'Scegli il video da comprimere',
       properties: ['openFile'],
       filters: [
         {
           name: 'Video',
           extensions: ['mp4', 'mkv', 'mov', 'webm', 'avi', 'm4v', 'mpeg', 'mpg', 'ts', 'flv', 'wmv'],
         },
-        { name: 'All files', extensions: ['*'] },
+        { name: 'Tutti i file', extensions: ['*'] },
       ],
     });
     if (result.canceled || !result.filePaths.length) return null;
@@ -294,7 +296,7 @@ function registerIpc() {
     const base = sanitizeName((payload && payload.sourceName) || 'video')
       .replace(/\.[a-z0-9]{2,5}$/i, '');
     const result = await dialog.showSaveDialog(win, {
-      title: 'Save the compressed video',
+      title: 'Salva il video compresso',
       defaultPath: path.join(
         settings.ensure('compressDir') || defaultDownloads(),
         `${base}-compressed.${extension}`,
@@ -348,9 +350,9 @@ function registerIpc() {
   });
 
   ipcMain.handle('editor:export', async (event, project) => {
-    if (exporting) throw new Error('An export is already running');
+    if (exporting) throw new Error('C\'è già un\'esportazione in corso');
     if (!project || !Array.isArray(project.clips) || !project.clips.length) {
-      throw new Error('Add at least one clip to the timeline');
+      throw new Error('Aggiungi almeno una clip alla timeline');
     }
 
     const format = project.format === 'm4a' ? 'm4a' : project.format === 'mkv' ? 'mkv' : 'mp4';
@@ -360,7 +362,7 @@ function registerIpc() {
     if (!outputPath) {
       const win = BrowserWindow.fromWebContents(event.sender);
       const result = await dialog.showSaveDialog(win, {
-        title: 'Export timeline',
+        title: 'Esporta la timeline',
         defaultPath: path.join(
           settings.ensure('editorDir') || defaultDownloads(),
           `${sanitizeName(project.name)}.${extension}`,
@@ -396,7 +398,7 @@ function registerIpc() {
       const result = await promise;
       return { ok: true, ...result };
     } catch (error) {
-      if (String(error && error.message).toLowerCase().includes('cancelled')) {
+      if (/cancelled|annullat/i.test(String(error && error.message))) {
         try {
           fs.unlinkSync(outputPath);
         } catch {
@@ -424,10 +426,10 @@ function registerIpc() {
   ipcMain.handle('editor:snapshot', async (_event, payload) => {
     const dataUrl = String((payload && payload.dataUrl) || '');
     const match = dataUrl.match(/^data:image\/(png|jpeg);base64,([A-Za-z0-9+/=]+)$/);
-    if (!match) throw new Error('Invalid snapshot');
+    if (!match) throw new Error('Fotogramma non valido');
     const buffer = Buffer.from(match[2], 'base64');
-    if (!buffer.length) throw new Error('Empty snapshot');
-    if (buffer.length > 40 * 1024 * 1024) throw new Error('Snapshot is too large');
+    if (!buffer.length) throw new Error('Fotogramma vuoto');
+    if (buffer.length > 40 * 1024 * 1024) throw new Error('Fotogramma troppo grande');
     const extension = match[1] === 'jpeg' ? 'jpg' : 'png';
     let baseDir = '';
     try {
@@ -465,7 +467,7 @@ function registerIpc() {
 
   ipcMain.handle('compress:detectCrop', async (_event, payload) => {
     const tools = binaries.getBinaries();
-    if (!tools.ffmpeg.path) throw new Error('FFmpeg not found');
+    if (!tools.ffmpeg.path) throw new Error('FFmpeg non trovato');
     const data = payload || {};
     return compressCore().detectCrop(tools.ffmpeg.path, String(data.filePath || ''), {
       duration: Number(data.duration) || 0,
@@ -475,10 +477,10 @@ function registerIpc() {
   });
 
   ipcMain.handle('compress:start', async (event, payload) => {
-    if (compressing) throw new Error('A compression is already running');
+    if (compressing) throw new Error('C\'è già una compressione in corso');
     const sourcePath = payload && payload.sourcePath;
-    if (!sourcePath || typeof sourcePath !== 'string') throw new Error('Choose a video to compress');
-    if (!fs.existsSync(sourcePath)) throw new Error('The selected file no longer exists');
+    if (!sourcePath || typeof sourcePath !== 'string') throw new Error('Scegli un video da comprimere');
+    if (!fs.existsSync(sourcePath)) throw new Error('Il file scelto non esiste più');
 
     const options = (payload && payload.options) || {};
     const container = ['mp4', 'mkv', 'webm'].includes(options.container)
@@ -491,7 +493,7 @@ function registerIpc() {
     if (!outputPath) {
       const base = sanitizeName(path.basename(sourcePath)).replace(/\.[a-z0-9]{2,5}$/i, '');
       const result = await dialog.showSaveDialog(win, {
-        title: 'Save the compressed video',
+        title: 'Salva il video compresso',
         defaultPath: path.join(
           settings.get().compressDir || defaultDownloads(),
           `${base}-compressed.${extension}`,
@@ -511,7 +513,7 @@ function registerIpc() {
     const parsed = path.parse(outputPath);
     outputPath = path.join(parsed.dir, `${parsed.name}.${extension}`);
     if (path.resolve(outputPath).toLowerCase() === path.resolve(sourcePath).toLowerCase()) {
-      throw new Error('The output file must be different from the source video');
+      throw new Error('Il file finale deve essere diverso dal video di partenza');
     }
 
     const tools = binaries.getBinaries();
@@ -536,7 +538,7 @@ function registerIpc() {
       const result = await promise;
       return { ok: true, ...result };
     } catch (error) {
-      if (String(error && error.message).toLowerCase().includes('cancelled')) {
+      if (/cancelled|annullat/i.test(String(error && error.message))) {
         return { ok: false, canceled: true };
       }
       throw error;

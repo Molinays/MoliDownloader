@@ -7,3 +7,5 @@ out/
 Thumbs.db
 node_modules/ 
 release/ 
+resources/ytd/
+resources/ytd-download*

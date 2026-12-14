@@ -40,7 +40,7 @@ function rotationOf(stream) {
 function probe(ffprobePath, filePath) {
   return new Promise((resolve, reject) => {
     if (!ffprobePath) {
-      reject(new Error('ffprobe not found'));
+      reject(new Error('ffprobe non trovato'));
       return;
     }
     const child = spawn(
@@ -59,7 +59,7 @@ function probe(ffprobePath, filePath) {
     child.on('error', reject);
     child.on('close', (code) => {
       if (code !== 0) {
-        reject(new Error(stderr.trim() || `ffprobe returned ${code}`));
+        reject(new Error(stderr.trim() || `ffprobe è uscito con codice ${code}`));
         return;
       }
       try {
@@ -112,7 +112,7 @@ function probe(ffprobePath, filePath) {
 function runBinary(binary, args, timeoutMs = 120000) {
   return new Promise((resolve, reject) => {
     if (!binary) {
-      reject(new Error('FFmpeg not found'));
+      reject(new Error('FFmpeg non trovato'));
       return;
     }
     const child = spawn(binary, args, { windowsHide: true });
@@ -137,7 +137,7 @@ function runBinary(binary, args, timeoutMs = 120000) {
     child.on('close', (code) => {
       clearTimeout(timer);
       if (code === 0) resolve();
-      else reject(new Error(stderr.trim().split(/\r?\n/).slice(-4).join(' ') || `FFmpeg returned ${code}`));
+      else reject(new Error(stderr.trim().split(/\r?\n/).slice(-4).join(' ') || `FFmpeg è uscito con codice ${code}`));
     });
   });
 }
@@ -277,7 +277,7 @@ function buildExportPlan({ project, infos, target, fps, audioOnly }) {
   project.clips.forEach((clip, index) => {
     const info = infos[index];
     if (!info || !info.duration || info.duration <= 0.05) {
-      throw new Error(`Invalid clip: ${clip.path}`);
+      throw new Error(`Clip non valida: ${clip.path}`);
     }
     const start = clamp(num(clip.in, 0), 0, Math.max(0, info.duration - 0.05));
     const end = clamp(num(clip.out, info.duration), start + 0.05, info.duration);
@@ -405,7 +405,7 @@ function buildExportPlan({ project, infos, target, fps, audioOnly }) {
     pairs.push({ video: `v${index}`, audio: `a${index}` });
   });
 
-  if (!normalized.length) throw new Error('Add at least one clip to the timeline');
+  if (!normalized.length) throw new Error('Aggiungi almeno una clip alla timeline');
 
   if (audioOnly) {
     const labels = pairs.map((pair) => `[${pair.audio}]`).join('');
@@ -504,14 +504,14 @@ function exportMontage({ ffmpegPath, ffprobePath, project, outputPath, onProgres
   let writing = false;
 
   const promise = (async () => {
-    if (!ffmpegPath) throw new Error('FFmpeg not found');
+    if (!ffmpegPath) throw new Error('FFmpeg non trovato');
     if (!project || !Array.isArray(project.clips) || !project.clips.length) {
-      throw new Error('Add at least one clip to the timeline');
+      throw new Error('Aggiungi almeno una clip alla timeline');
     }
-    if (!outputPath) throw new Error('Choose an output file');
+    if (!outputPath) throw new Error('Scegli il file da creare');
     const sources = [...project.clips.map((clip) => clip.path), project.music && project.music.path];
     if (sources.some((source) => source && samePath(source, outputPath))) {
-      throw new Error('The export cannot overwrite one of its own source files: choose another name.');
+      throw new Error('L\'esportazione non può sovrascrivere uno dei suoi file di partenza: scegli un altro nome.');
     }
 
     fs.mkdirSync(path.dirname(outputPath), { recursive: true });
@@ -519,16 +519,16 @@ function exportMontage({ ffmpegPath, ffprobePath, project, outputPath, onProgres
     const infos = [];
     for (const clip of project.clips) {
       if (!clip.path || !fs.existsSync(clip.path)) {
-        throw new Error(`File not found: ${clip.path || '(empty)'}`);
+        throw new Error(`File non trovato: ${clip.path || '(vuoto)'}`);
       }
       infos.push(await probe(ffprobePath, clip.path));
     }
 
     let music = null;
     if (project.music && project.music.path) {
-      if (!fs.existsSync(project.music.path)) throw new Error('Music track not found');
+      if (!fs.existsSync(project.music.path)) throw new Error('Musica non trovata');
       const musicInfo = await probe(ffprobePath, project.music.path);
-      if (!musicInfo.hasAudio) throw new Error('The music track has no audio');
+      if (!musicInfo.hasAudio) throw new Error('La musica scelta non ha audio');
       music = { ...project.music, duration: musicInfo.duration };
     }
 
@@ -545,13 +545,13 @@ function exportMontage({ ffmpegPath, ffprobePath, project, outputPath, onProgres
 
     if (!audioOnly) {
       const { width, height } = plan.target;
-      if (width < 2 || height < 2) throw new Error('Invalid output resolution');
+      if (width < 2 || height < 2) throw new Error('Risoluzione finale non valida');
     }
 
     const args = [...plan.args, outputPath];
     const stderrChunks = [];
     // Annullato mentre si leggevano le clip: FFmpeg non deve nemmeno partire.
-    if (cancelled) throw new Error('Export cancelled');
+    if (cancelled) throw new Error('Esportazione annullata');
     writing = true;
 
     const exitCode = await new Promise((resolve, reject) => {
@@ -581,20 +581,20 @@ function exportMontage({ ffmpegPath, ffprobePath, project, outputPath, onProgres
     });
 
     if (cancelled) {
-      throw new Error('Export cancelled');
+      throw new Error('Esportazione annullata');
     }
     if (exitCode !== 0) {
       const details = stderrChunks.join('').trim().split(/\r?\n/).slice(-5).join(' ');
-      throw new Error(details || `FFmpeg returned ${exitCode}`);
+      throw new Error(details || `FFmpeg è uscito con codice ${exitCode}`);
     }
 
     let stat;
     try {
       stat = fs.statSync(outputPath);
     } catch {
-      throw new Error('FFmpeg did not produce the output file');
+      throw new Error('FFmpeg non ha creato il file finale');
     }
-    if (!stat.size) throw new Error('The exported file is empty');
+    if (!stat.size) throw new Error('Il file esportato è vuoto');
 
     if (onProgress) onProgress({ progress: 1, seconds: plan.totalDuration, total: plan.totalDuration });
     return {

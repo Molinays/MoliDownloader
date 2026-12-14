@@ -25,7 +25,7 @@ const SERVICE_LABELS = {
   generic: '',
 };
 
-/** Pagina di accesso ufficiale di ogni servizio (pulsante "Sign in"). */
+/** Pagina di accesso ufficiale di ogni servizio (pulsante "Accedi"). */
 const LOGIN_URLS = {
   youtube: 'https://accounts.google.com/ServiceLogin?continue=https%3A%2F%2Fwww.youtube.com%2F',
   'youtube-music': 'https://accounts.google.com/ServiceLogin?continue=https%3A%2F%2Fmusic.youtube.com%2F',
@@ -138,7 +138,7 @@ function info(rawUrl) {
     result.kind = parts.type === 'track' ? 'track' : parts.type;
     result.isPlaylist = parts.type === 'playlist' || parts.type === 'album';
     result.playlistId = result.isPlaylist ? parts.id : '';
-    result.playlistLabel = parts.type === 'album' ? 'Spotify album' : parts.type === 'playlist' ? 'Spotify playlist' : '';
+    result.playlistLabel = parts.type === 'album' ? 'Album Spotify' : parts.type === 'playlist' ? 'Playlist Spotify' : '';
     return result;
   }
 
@@ -152,7 +152,7 @@ function info(rawUrl) {
       result.isPlaylist = true;
       result.hasPlaylist = true;
       result.playlistId = list;
-      result.playlistLabel = `${serviceLabel} playlist`;
+      result.playlistLabel = `Playlist ${serviceLabel}`;
       return result;
     }
     if (list && !videoId) {
@@ -160,7 +160,7 @@ function info(rawUrl) {
       result.isPlaylist = true;
       result.hasPlaylist = true;
       result.playlistId = list;
-      result.playlistLabel = `${serviceLabel} playlist`;
+      result.playlistLabel = `Playlist ${serviceLabel}`;
       return result;
     }
     result.hasPlaylist = Boolean(list);
@@ -189,7 +189,7 @@ function info(rawUrl) {
       ...result,
       kind: isSet ? 'playlist' : 'track',
       isPlaylist: isSet,
-      playlistLabel: isSet ? 'SoundCloud playlist' : '',
+      playlistLabel: isSet ? 'Playlist SoundCloud' : '',
     };
   }
 
@@ -208,7 +208,7 @@ function info(rawUrl) {
     ...result,
     kind: looksPlaylist ? 'playlist' : 'video',
     isPlaylist: looksPlaylist,
-    playlistLabel: looksPlaylist ? `${host} playlist` : '',
+    playlistLabel: looksPlaylist ? `Playlist ${host}` : '',
   };
 }
 

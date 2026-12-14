@@ -60,19 +60,19 @@ test('compressione a due passate senza file di log rimasti', async () => {
 test('normalizzazione con due tracce audio non unite: avviso, non errore', async () => {
   const result = await runCompress(path.join(work, 'loud.mp4'), { audioLoudnorm: true });
   assert.ok(result.size > 0);
-  assert.ok(result.warnings.some((warning) => /normalization skipped/i.test(warning)), result.warnings.join(' | '));
+  assert.ok(result.warnings.some((warning) => /normalization skipped|normalizzazione del volume saltata/i.test(warning)), result.warnings.join(' | '));
 });
 
 test('la compressione non sovrascrive il file di partenza', async () => {
   const size = fs.statSync(source).size;
   const twin = process.platform === 'win32' ? source.toUpperCase() : source;
-  await assert.rejects(runCompress(twin, {}), /cannot be the same/);
+  await assert.rejects(runCompress(twin, {}), /cannot be the same|non può essere lo stesso/);
   assert.strictEqual(fs.statSync(source).size, size);
 });
 
 test('l’export non cancella la clip se l’output coincide', async () => {
   const size = fs.statSync(source).size;
-  await assert.rejects(exportTo(source), /cannot overwrite/);
+  await assert.rejects(exportTo(source), /cannot overwrite|non può sovrascrivere/);
   assert.strictEqual(fs.statSync(source).size, size);
 });
 
@@ -85,7 +85,7 @@ test('un export fallito prima di partire lascia il file che c’era', async () =
     project: { format: 'mp4', clips: [{ path: path.join(work, 'manca.mp4') }] },
     outputPath: keep,
   });
-  await assert.rejects(promise, /File not found/);
+  await assert.rejects(promise, /File not found|File non trovato/);
   assert.strictEqual(fs.readFileSync(keep, 'utf8'), 'contenuto precedente');
 });
 
@@ -93,7 +93,7 @@ test('annullare subito non fa partire FFmpeg', async () => {
   const output = path.join(work, 'annullato.mp4');
   const promise = exportTo(output);
   promise.cancel();
-  await assert.rejects(promise, /cancelled/);
+  await assert.rejects(promise, /cancelled|annullata/);
   assert.ok(!fs.existsSync(output));
 });
 

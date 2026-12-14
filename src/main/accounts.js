@@ -78,7 +78,7 @@ const openWindows = new Map();
 /** Apre la pagina di accesso; si chiude da sola quando la sessione c'è. */
 function signIn(siteId, parent) {
   const site = sites.siteById(siteId);
-  if (!site) return Promise.reject(new Error('Unknown site'));
+  if (!site) return Promise.reject(new Error('Sito sconosciuto'));
   if (openWindows.has(siteId)) {
     openWindows.get(siteId).win.focus();
     return openWindows.get(siteId).done;
@@ -92,7 +92,7 @@ function signIn(siteId, parent) {
     width: 520,
     height: 760,
     autoHideMenuBar: true,
-    title: `Sign in to ${site.label}`,
+    title: `Accedi a ${site.label}`,
     webPreferences,
   });
   const agent = userAgent();
@@ -160,7 +160,7 @@ function signIn(siteId, parent) {
 
 async function signOut(siteId) {
   const site = sites.siteById(siteId);
-  if (!site) throw new Error('Unknown site');
+  if (!site) throw new Error('Sito sconosciuto');
   const ses = accountsSession();
   for (const cookie of await siteCookies(site)) {
     const host = String(cookie.domain).replace(/^\./, '');
