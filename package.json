@@ -1,6 +1,6 @@
 {
   "name": "molidowloader",
-  "version": "5.0.1",
+  "version": "5.1.0",
   "description": "Downloader universale (YouTube, TikTok, Instagram e altri) + editor video/audio e compressore GPU FFmpeg",
   "main": "src/main/main.js",
   "author": "Molinays",

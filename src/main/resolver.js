@@ -17,6 +17,8 @@ const UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 
 const REQUEST_TIMEOUT = 20000;
+/** Una pagina o una playlist sta larga in 8 MB: oltre e` un file, non un testo. */
+const MAX_BODY = 8 * 1024 * 1024;
 const MAX_IFRAME_DEPTH = 3;
 const STREAMING_HOSTS = ['streamingcommunity'];
 const EMBED_HOSTS = ['vixcloud.co', 'vixcloud.net', 'vixcloud.cc', 'vixsrc.to', 'vixsrc.net'];
@@ -41,6 +43,24 @@ function hostOf(rawUrl) {
   } catch {
     return '';
   }
+}
+
+/**
+ * True per il PC stesso e la rete di casa (router, NAS). Le pagine dei siti non
+ * devono poter far aprire all'app indirizzi che l'utente non ha incollato.
+ */
+function isLocalAddress(rawUrl) {
+  const host = hostOf(rawUrl).replace(/^\[|\]$/g, '').replace(/\.$/, '');
+  if (!host) return false;
+  if (host === 'localhost' || /\.(?:localhost|local|lan|home|internal)$/.test(host)) return true;
+  if (host.includes(':')) return /^(?:::1?$|::ffff:|f[cd]|fe[89ab])/.test(host);
+  const parts = host.match(/^(\d+)\.(\d+)\.\d+\.\d+$/);
+  if (!parts) return !host.includes('.');
+  const [a, b] = [Number(parts[1]), Number(parts[2])];
+  return (
+    a === 0 || a === 10 || a === 127 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) ||
+    (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127)
+  );
 }
 
 function isStreamingHost(rawUrl) {
@@ -113,14 +133,24 @@ function normalizeTitle(value) {
     .slice(0, 160);
 }
 
+/** Contenuto di un meta tag, con gli attributi in qualunque ordine. */
+function metaContent(html, name) {
+  const tags = String(html || '').match(/<meta\b(?:[^>"']|"[^"]*"|'[^']*')*>/gi) || [];
+  for (const tag of tags) {
+    const key = tag.match(/\b(?:property|name)\s*=\s*(["'])(.*?)\1/i);
+    if (!key || key[2].toLowerCase() !== name) continue;
+    // Virgolette di chiusura uguali a quelle di apertura: "L'attacco" resta intero.
+    const content = tag.match(/\bcontent\s*=\s*(["'])([\s\S]*?)\1/i);
+    if (content && content[2].trim()) return content[2];
+  }
+  return '';
+}
+
 function titleFromHtml(html) {
   // og:title e` il nome del film; l'h1 di molti siti contiene la sinossi
   // (che finiva nel nome del file, creando percorsi troppo lunghi).
-  const og = html.match(/<meta[^>]+property=["']og:title["'][^>]+content=["']([^"']+)["']/i);
-  if (og) {
-    const value = normalizeTitle(og[1]);
-    if (value) return value;
-  }
+  const og = normalizeTitle(metaContent(html, 'og:title'));
+  if (og) return og;
   const heading = html.match(/<h1[^>]*>([\s\S]*?)<\/h1>/i);
   if (heading) {
     const value = normalizeTitle(heading[1]);
@@ -455,6 +485,7 @@ async function verifyMedia(candidate, referer) {
       }
       return candidate;
     }
+    controller.abort();
     return '';
   } catch {
     return '';
@@ -476,13 +507,15 @@ async function verifyCandidate(candidate, referer) {
  * Cerca il flusso in una pagina qualunque: playlist scritte nell'HTML, player
  * VixCloud/MegaPlay e iframe annidati. Restituisce null se non trova nulla.
  */
-async function resolveGenericHttp(target, log) {
+async function resolveGenericHttp(target, log, cancelled = () => false) {
   const queue = [{ url: target, depth: 0 }];
   const seen = new Set();
+  // Una pagina di Internet non puo` mandare l'app a leggere la rete di casa.
+  const allowed = (url) => isLocalAddress(target) || !isLocalAddress(url);
   let title = '';
   let lastError = null;
 
-  while (queue.length && seen.size < 12) {
+  while (queue.length && seen.size < 12 && !cancelled()) {
     const item = queue.shift();
     if (seen.has(item.url) || item.depth > MAX_IFRAME_DEPTH) continue;
     seen.add(item.url);
@@ -500,7 +533,8 @@ async function resolveGenericHttp(target, log) {
 
     // 1. Flussi già presenti nella pagina (master HLS, playlist, JSON dei player).
     for (const candidate of mediaCandidates(page.body, pageUrl)) {
-      if (isEmbedHost(candidate) && !isPlaylistUrl(candidate)) continue;
+      if (cancelled()) return null;
+      if (!allowed(candidate) || (isEmbedHost(candidate) && !isPlaylistUrl(candidate))) continue;
       const stream = await verifyCandidate(candidate, pageUrl).catch(() => '');
       if (stream) {
         log(`Stream found in ${hostOf(candidate) || 'page'}.`);
@@ -527,12 +561,33 @@ async function resolveGenericHttp(target, log) {
 
     // 3. Iframe e player intermedi.
     for (const candidate of pageCandidates(page.body, pageUrl)) {
-      if (!seen.has(candidate)) queue.push({ url: candidate, depth: item.depth + 1 });
+      if (!seen.has(candidate) && allowed(candidate)) queue.push({ url: candidate, depth: item.depth + 1 });
     }
   }
 
   if (lastError) throw lastError;
   return null;
+}
+
+/** Testo della risposta, con un tetto: un link a un film non va letto in memoria. */
+async function readText(response) {
+  const type = String((response.headers && response.headers.get('content-type')) || '');
+  if (/^(?:video|image|font)\/|^audio\/(?!.*mpegurl)/i.test(type)) {
+    if (response.body) response.body.cancel().catch(() => {});
+    return '';
+  }
+  if (!response.body || !response.body.getReader) return response.text();
+  const reader = response.body.getReader();
+  const chunks = [];
+  let total = 0;
+  while (total < MAX_BODY) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    chunks.push(value);
+    total += value.length;
+  }
+  if (total >= MAX_BODY) reader.cancel().catch(() => {});
+  return Buffer.concat(chunks).toString('utf8');
 }
 
 async function request(url, referer) {
@@ -550,7 +605,7 @@ async function request(url, referer) {
   if (!response.ok) {
     throw new Error(`The site returned ${response.status} (${response.statusText || 'error'}) on ${hostOf(url) || url}`);
   }
-  return { body: await response.text(), finalUrl: response.url || url };
+  return { body: await readText(response), finalUrl: response.url || url };
 }
 
 function headersFor(streamUrl, referer) {
@@ -692,6 +747,25 @@ function playerFrames(win) {
   }
 }
 
+/**
+ * Le finestre nascoste aprono pagine di estranei e premono i loro pulsanti play:
+ * niente popup, download, finestre di avviso o permessi (camera, posizione).
+ */
+function guardWindow(win, ses) {
+  const contents = win.webContents;
+  contents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  const webOnly = (event, url) => {
+    if (!/^(?:https?:|about:)/i.test(url)) event.preventDefault();
+  };
+  contents.on('will-navigate', webOnly);
+  contents.on('will-redirect', webOnly);
+  // Il download lo fa yt-dlp: qui aprirebbe una finestra "Salva con nome".
+  ses.removeAllListeners('will-download');
+  ses.on('will-download', (event) => event.preventDefault());
+  ses.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
+  ses.setPermissionCheckHandler(() => false);
+}
+
 /** Tutti i frame della finestra (pagina e iframe), anche non VixCloud. */
 function allFrames(win) {
   try {
@@ -810,15 +884,15 @@ function captureSession(ses) {
 async function sessionFetch(ses, url, referer) {
   const headers = { Accept: 'application/json,text/plain,*/*' };
   if (referer) headers.Referer = referer;
-  const response = await ses.fetch(url, { headers });
+  const response = await ses.fetch(url, { headers, signal: AbortSignal.timeout(REQUEST_TIMEOUT) });
   if (!response.ok) throw new Error(`The player returned ${response.status}`);
-  return response.text();
+  return readText(response);
 }
 
 /** Attende che il player produca la playlist o direttamente il flusso HLS. */
-async function waitForStream(win, ses, capture, log, deadline) {
+async function waitForStream(win, ses, capture, log, deadline, cancelled) {
   let ticks = 0;
-  while (Date.now() < deadline) {
+  while (Date.now() < deadline && !cancelled()) {
     if (capture.stream) return { url: capture.stream, source: 'player HLS stream' };
     if (capture.denied >= 2) return { stale: true };
 
@@ -858,7 +932,22 @@ async function waitForStream(win, ses, capture, log, deadline) {
   return null;
 }
 
-async function resolveWithBrowser(target, log) {
+let browserTurn = Promise.resolve();
+
+/**
+ * Uno alla volta: i download di questi siti condividono la sessione, e due
+ * finestre insieme si scambierebbero il flusso (il video sbagliato nel file).
+ */
+function resolveWithBrowser(target, log, cancelled = () => false) {
+  const turn = browserTurn.then(() => {
+    if (cancelled()) throw new Error('Annullato');
+    return openPlayer(target, log, cancelled);
+  });
+  browserTurn = turn.catch(() => {});
+  return turn;
+}
+
+async function openPlayer(target, log, cancelled) {
   const { BrowserWindow, session } = require('electron');
   const ses = session.fromPartition(BROWSER_PARTITION);
   try {
@@ -884,11 +973,13 @@ async function resolveWithBrowser(target, log) {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
+      disableDialogs: true,
       spellcheck: false,
       backgroundThrottling: false,
     },
   });
   win.webContents.setUserAgent(UA);
+  guardWindow(win, ses);
 
   // La pagina può annullare o sostituire una navigazione (ERR_ABORTED -3) e il
   // sito può servire un token già consumato: la riuscita si misura sul flusso
@@ -923,9 +1014,9 @@ async function resolveWithBrowser(target, log) {
   try {
     log('Opening the player in the internal browser...');
     let loadError = await loadWindow(false);
-    let found = await waitForStream(win, ses, capture, log, Date.now() + BROWSER_ATTEMPT_TIMEOUT);
+    let found = await waitForStream(win, ses, capture, log, Date.now() + BROWSER_ATTEMPT_TIMEOUT, cancelled);
     let sawDenied = Boolean(found && found.stale);
-    for (let attempt = 1; !found && attempt < BROWSER_ATTEMPTS; attempt += 1) {
+    for (let attempt = 1; (!found || found.stale) && attempt < BROWSER_ATTEMPTS && !cancelled(); attempt += 1) {
       // Il sito a volte serve un token già consumato (403/410) e il player può
       // mostrare un controllo di sicurezza: ricaricare ottiene un link fresco.
       const stale = Boolean(found && found.stale);
@@ -939,7 +1030,7 @@ async function resolveWithBrowser(target, log) {
       if (!stale) await new Promise((resolve) => setTimeout(resolve, BROWSER_RELOAD_PAUSE));
       resetCapture();
       loadError = (await loadWindow(true)) || loadError;
-      found = await waitForStream(win, ses, capture, log, Date.now() + BROWSER_ATTEMPT_TIMEOUT);
+      found = await waitForStream(win, ses, capture, log, Date.now() + BROWSER_ATTEMPT_TIMEOUT, cancelled);
       sawDenied = sawDenied || Boolean(found && found.stale);
     }
     if (!found || found.stale) {
@@ -995,7 +1086,7 @@ async function nudgePlayer(win) {
  * e cattura dall'esterno il primo flusso HLS/Mp4 che il player chiede. È lo
  * stesso principio delle estensioni che "trovano" il link del video.
  */
-async function resolveGenericBrowser(target, log) {
+async function resolveGenericBrowser(target, log, cancelled = () => false) {
   const { BrowserWindow, session } = require('electron');
   // La prima richiesta usa una sessione persistente: i cookie di sicurezza
   // (Cloudflare e simili) restano validi per i tentativi successivi. In
@@ -1045,11 +1136,13 @@ async function resolveGenericBrowser(target, log) {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
+      disableDialogs: true,
       spellcheck: false,
       backgroundThrottling: false,
     },
   });
   win.webContents.setUserAgent(UA);
+  guardWindow(win, ses);
   try {
     win.webContents.setAudioMuted(true);
   } catch {
@@ -1064,7 +1157,7 @@ async function resolveGenericBrowser(target, log) {
 
     const deadline = Date.now() + BROWSER_PAGE_TIMEOUT;
     let ticks = 0;
-    while (!found.url && Date.now() < deadline) {
+    while (!found.url && Date.now() < deadline && !cancelled()) {
       await new Promise((resolve) => setTimeout(resolve, 350));
       ticks += 1;
       // Il player può dichiarare il video nel DOM senza far partire la rete.
@@ -1096,8 +1189,11 @@ async function resolveGenericBrowser(target, log) {
     let streamUrl = found.url;
     if (found.type === 'm3u8') {
       const body = await ses
-        .fetch(streamUrl, { headers: { Accept: 'application/vnd.apple.mpegurl,*/*' } })
-        .then((response) => (response.ok ? response.text() : ''))
+        .fetch(streamUrl, {
+          headers: { Accept: 'application/vnd.apple.mpegurl,*/*' },
+          signal: AbortSignal.timeout(REQUEST_TIMEOUT),
+        })
+        .then((response) => (response.ok ? readText(response) : ''))
         .catch(() => '');
       if (body && /#EXTM3U/i.test(body)) streamUrl = extractStream(body, streamUrl) || streamUrl;
     }
@@ -1123,7 +1219,7 @@ async function resolveGenericBrowser(target, log) {
 /**
  * Restituisce { url, title, referer, headers } dove url è il flusso scaricabile.
  */
-async function resolve(rawUrl, onLog) {
+async function resolve(rawUrl, onLog, { cancelled = () => false } = {}) {
   const log = typeof onLog === 'function' ? onLog : () => {};
   let target = String(rawUrl || '').trim();
   if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(target)) target = `https://${target}`;
@@ -1138,14 +1234,14 @@ async function resolve(rawUrl, onLog) {
   if (isPageHost(target) && !isEmbedHost(target)) {
     let httpError = null;
     try {
-      const found = await resolveGenericHttp(target, log);
+      const found = await resolveGenericHttp(target, log, cancelled);
       if (found) return found;
     } catch (error) {
       httpError = error;
     }
     if (browserAvailable()) {
       try {
-        return await resolveGenericBrowser(target, log);
+        return await resolveGenericBrowser(target, log, cancelled);
       } catch (error) {
         throw new Error(
           `${error.message}${httpError ? ` — direct path: ${httpError.message}` : ''}`,
@@ -1161,7 +1257,7 @@ async function resolve(rawUrl, onLog) {
   if (isStreamingHost(target) && browserAvailable()) {
     let browserError = null;
     try {
-      return await resolveWithBrowser(target, log);
+      return await resolveWithBrowser(target, log, cancelled);
     } catch (error) {
       if (error && error.noStreamDenied) throw error;
       browserError = error;
@@ -1184,7 +1280,7 @@ async function resolve(rawUrl, onLog) {
 
   log(`Direct request rejected (${httpError.message}).`);
   try {
-    return await resolveWithBrowser(target, log);
+    return await resolveWithBrowser(target, log, cancelled);
   } catch (error) {
     throw new Error(`${error.message} — direct path: ${httpError.message}`);
   }
@@ -1194,13 +1290,13 @@ async function resolve(rawUrl, onLog) {
  * Risoluzione per un link qualunque, usata quando yt-dlp non lo gestisce:
  * prova la pagina e poi il browser interno. Restituisce null se non c'è nulla.
  */
-async function resolveAuto(rawUrl, onLog) {
+async function resolveAuto(rawUrl, onLog, { cancelled = () => false } = {}) {
   const log = typeof onLog === 'function' ? onLog : () => {};
   let target = String(rawUrl || '').trim();
   if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(target)) target = `https://${target}`;
   if (!/^https?:/i.test(target)) return null;
 
-  if (isSupported(target)) return resolve(target, log);
+  if (isSupported(target)) return resolve(target, log, { cancelled });
 
   // Link già puntato a un file video: nessuna pagina da aprire, si verifica
   // che risponda davvero e si scarica quello.
@@ -1229,7 +1325,7 @@ async function resolveAuto(rawUrl, onLog) {
   if (tiktokId && browserAvailable()) {
     log('Opening the TikTok player...');
     try {
-      return await resolveGenericBrowser(`https://www.tiktok.com/embed/v2/${tiktokId}`, log);
+      return await resolveGenericBrowser(`https://www.tiktok.com/embed/v2/${tiktokId}`, log, cancelled);
     } catch (error) {
       log(`TikTok player unavailable: ${error.message}`);
     }
@@ -1237,7 +1333,7 @@ async function resolveAuto(rawUrl, onLog) {
 
   let httpError = null;
   try {
-    const found = await resolveGenericHttp(target, log);
+    const found = await resolveGenericHttp(target, log, cancelled);
     if (found) return found;
   } catch (error) {
     httpError = error;
@@ -1249,7 +1345,7 @@ async function resolveAuto(rawUrl, onLog) {
   }
 
   try {
-    return await resolveGenericBrowser(target, log);
+    return await resolveGenericBrowser(target, log, cancelled);
   } catch (error) {
     if (httpError) {
       throw new Error(`${error.message} — direct path: ${httpError.message}`);
@@ -1267,6 +1363,7 @@ module.exports = {
   isPlaylistUrl,
   resolve,
   resolveAuto,
+  isLocalAddress,
   // esportati per i test
   titleFromHtml,
   extractEmbedUrl,

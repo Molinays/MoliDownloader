@@ -5,6 +5,7 @@ const fs = require('fs');
 const path = require('path');
 const https = require('https');
 const zlib = require('zlib');
+const crypto = require('crypto');
 const { spawnSync, execFile } = require('child_process');
 const { app } = require('electron');
 const engine = require('./engine-update');
@@ -565,6 +566,11 @@ function binDirForYtDlp() {
 }
 
 const FFMPEG_STATIC_RELEASE = 'b6.1.1';
+/** Impronte pubblicate su GitHub per quella versione: il file deve coincidere. */
+const FFMPEG_SHA256 = {
+  'ffmpeg-win32-x64': '04e1307997530f9cf2fe35cba2ca7e8875ca91da02f89d6c7243df819c94ad00',
+  'ffprobe-win32-x64': '3a7e2dc003dc2cd1472827e4c7c4f056ae1ae0ae7c5bbc580c99b49827351ba4',
+};
 
 function ffmpegPlatformKey() {
   if (isWin) return 'win32';
@@ -581,7 +587,7 @@ function ffmpegToolUrl(tool) {
   return `https://github.com/eugeneware/ffmpeg-static/releases/download/${FFMPEG_STATIC_RELEASE}/${asset}`;
 }
 
-function downloadGzFile(url, destination, onProgress) {
+function downloadGzFile(url, destination, onProgress, sha256 = '') {
   return new Promise((resolve, reject) => {
     const visit = (currentUrl, redirects = 0) => {
       if (redirects > 8) {
@@ -614,6 +620,8 @@ function downloadGzFile(url, destination, onProgress) {
           }
           const out = fs.createWriteStream(temporary);
           const gunzip = zlib.createGunzip();
+          const hash = crypto.createHash('sha256');
+          gunzip.on('data', (chunk) => hash.update(chunk));
 
           response.on('data', (chunk) => {
             received += chunk.length;
@@ -640,6 +648,9 @@ function downloadGzFile(url, destination, onProgress) {
               try {
                 const stat = fs.statSync(temporary);
                 if (!stat.size) throw new Error('The downloaded file is empty');
+                if (sha256 && hash.digest('hex') !== sha256) {
+                  throw new Error('The downloaded file does not match the published checksum: it was discarded');
+                }
                 if (isWin) {
                   const fd = fs.openSync(temporary, 'r');
                   const magic = Buffer.alloc(2);
@@ -676,7 +687,8 @@ async function downloadFfmpegTool(tool, onProgress) {
   const binDir = path.join(app.getPath('userData'), 'bin');
   fs.mkdirSync(binDir, { recursive: true });
   const destination = path.join(binDir, exeName(tool));
-  await downloadGzFile(ffmpegToolUrl(tool), destination, onProgress);
+  const sha256 = FFMPEG_SHA256[`${tool}-${ffmpegPlatformKey()}-${ffmpegArchKey()}`];
+  await downloadGzFile(ffmpegToolUrl(tool), destination, onProgress, sha256);
   const version = probeVersion(destination, ['-version']);
   if (!version) throw new Error(`The downloaded ${tool} binary is not executable`);
   return destination;
@@ -712,6 +724,7 @@ async function downloadTool(tool, onProgress) {
 }
 
 module.exports = {
+  downloadGzFile,
   getBinaries,
   getBinariesFast,
   probeInBackground,

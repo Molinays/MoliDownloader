@@ -18,6 +18,7 @@
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
+const crypto = require('crypto');
 
 const isWin = process.platform === 'win32';
 const isMac = process.platform === 'darwin';
@@ -326,7 +327,7 @@ function cookieNamesFor(source, domains) {
   if (sessionCache.has(key)) return sessionCache.get(key);
 
   let names = null;
-  const copy = path.join(os.tmpdir(), `molidowloader-cookies-${process.pid}-${Date.now()}.sqlite`);
+  const copy = path.join(os.tmpdir(), `molidowloader-cookies-${process.pid}-${crypto.randomUUID()}.sqlite`);
   let db = null;
   try {
     fs.copyFileSync(file, copy);
@@ -362,7 +363,11 @@ function cookieNamesFor(source, domains) {
     } catch {
       /* gia` chiuso */
     }
-    fs.rm(copy, { force: true }, () => {});
+    try {
+      fs.rmSync(copy, { force: true });
+    } catch {
+      /* la pulizia all'avvio riprova */
+    }
   }
   sessionCache.set(key, names);
   return names;

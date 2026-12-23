@@ -99,6 +99,19 @@ function parseVariants(body, baseUrl) {
   return variants;
 }
 
+/**
+ * Rendition video in ordine di preferenza: la migliore entro l'altezza chiesta;
+ * se sono tutte piu` grandi, la piu` piccola. "chunked" e` la qualita` originale.
+ */
+function pickVideo(variants, maxHeight = 0) {
+  const video = variants
+    .filter((variant) => variant.url && (variant.group === 'chunked' || (variant.height && variant.group !== 'audio_only')))
+    .sort((a, b) => b.height - a.height || b.bandwidth - a.bandwidth);
+  if (!maxHeight) return video.sort((a, b) => (b.group === 'chunked') - (a.group === 'chunked'));
+  const within = video.filter((variant) => variant.height <= maxHeight);
+  return [...within, ...video.filter((variant) => variant.height > maxHeight).reverse()];
+}
+
 /** Ricava la rendition chunked dall'URL audio_only dello stesso CDN. */
 function chunkedFromAudioOnly(rawUrl) {
   const value = String(rawUrl || '');
@@ -144,14 +157,8 @@ async function resolveVod(rawUrl, log = () => {}, options = {}) {
   if (!response.ok) throw new Error(`Twitch answered HTTP ${response.status} for this video.`);
   const variants = parseVariants(await response.text(), usherUrl);
 
-  // 1. La rendition chunked dichiarata dal manifest (VOD già elaborata).
-  const chunked = variants
-    .filter((variant) => variant.group === 'chunked' && variant.url)
-    .sort((a, b) => b.height - a.height || b.bandwidth - a.bandwidth);
-  const withinQuality = maxHeight
-    ? chunked.filter((variant) => !variant.height || variant.height <= maxHeight)
-    : chunked;
-  for (const variant of withinQuality.length ? withinQuality : chunked) {
+  // 1. Le rendition video dichiarate dal manifest (VOD già elaborata).
+  for (const variant of pickVideo(variants, maxHeight)) {
     if (await usablePlaylist(variant.url)) {
       log('Full video rendition found in the Twitch manifest.');
       return answer(variant.url, access.title);
@@ -191,6 +198,7 @@ module.exports = {
   isTwitchHost,
   videoId,
   parseVariants,
+  pickVideo,
   chunkedFromAudioOnly,
   resolveVod,
 };

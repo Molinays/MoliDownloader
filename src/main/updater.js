@@ -150,6 +150,12 @@ async function check(manual) {
     return { ok: false, dev: true };
   }
   if (checking) return { ok: true, alreadyChecking: true };
+  // Un aggiornamento gia` scaricato non va coperto da un nuovo controllo: il
+  // pulsante per installarlo sparirebbe.
+  if (['available', 'downloading', 'downloaded', 'installing'].includes(lastState.state)) {
+    publish({});
+    return { ok: true, alreadyChecking: true };
+  }
   checking = true;
   try {
     publish({ state: 'checking', message: 'Cerco aggiornamenti...' });

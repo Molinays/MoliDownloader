@@ -3,7 +3,7 @@
 
 const fs = require('fs');
 const path = require('path');
-const { spawn, execFile } = require('child_process');
+const { spawn, spawnSync, execFile } = require('child_process');
 
 const isWin = process.platform === 'win32';
 
@@ -610,6 +610,23 @@ function exportMontage({ ffmpegPath, ffprobePath, project, outputPath, onProgres
   promise.cancel = () => {
     cancelled = true;
     killTree(child);
+  };
+
+  // Alla chiusura dell'app non c'e` tempo per aspettare: si ferma FFmpeg e si
+  // toglie subito il file a meta`.
+  promise.stopNow = () => {
+    cancelled = true;
+    if (!child || !child.pid) return;
+    if (isWin) {
+      spawnSync('taskkill', ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true, timeout: 5000 });
+    } else {
+      child.kill('SIGKILL');
+    }
+    try {
+      if (writing) fs.rmSync(outputPath, { force: true, maxRetries: 5, retryDelay: 100 });
+    } catch {
+      /* file gia` tolto */
+    }
   };
 
   promise.catch(() => {

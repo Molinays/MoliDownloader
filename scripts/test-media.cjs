@@ -102,6 +102,54 @@ test('export di una clip', async () => {
   assert.ok(result.size > 0 && Math.abs(result.duration - 2) < 0.2);
 });
 
+test('sottotitoli impressi da un file con apostrofo e parentesi', async () => {
+  const srt = path.join(work, 'testo.srt');
+  fs.writeFileSync(srt, '1\n00:00:00,000 --> 00:00:01,000\nCiao\n');
+  const film = path.join(work, "L'amico [1], fine.mkv");
+  execFileSync(ffmpeg, ['-y', '-v', 'error', '-i', source, '-i', srt, '-map', '0:v', '-map', '1', '-t', '1', '-c:v', 'copy', '-c:s', 'srt', film]);
+  const info = await compress.probeSource(ffprobe, film);
+  const result = await compress.compressVideo({
+    ffmpegPath: ffmpeg,
+    ffprobePath: ffprobe,
+    sourcePath: film,
+    outputPath: path.join(work, 'impressi.mp4'),
+    options: compressOptions({ burnSubtitles: true, burnSubtitleTrack: info.subtitleTracks[0].index }),
+  });
+  assert.ok(result.burnedSubtitles && result.size > 0);
+});
+
+test('"1080p" è il lato corto: un video verticale non viene rimpicciolito', () => {
+  const filters = (width, height, resolution) => compress.buildVideoFilters({ videoTracks: [{ width, height }] }, { resolution });
+  assert.strictEqual(filters(1080, 1920, '1080p'), '');
+  assert.ok(filters(2160, 3840, '1080p').startsWith('scale=1080:-2'));
+  assert.ok(filters(3840, 2160, '1080p').startsWith('scale=-2:1080'));
+});
+
+test('NVENC: niente percorso CUDA quando va cambiato il formato dei pixel', () => {
+  const mode = (pixFmt, encoder, extra = {}) =>
+    compress.buildCompressPlan({
+      source: { path: 'a.mkv', duration: 3, videoTracks: [{ index: 0, width: 640, height: 360, pixFmt }], audioTracks: [], subtitleTracks: [] },
+      options: { container: 'mp4', videoEncoder: encoder, ...extra },
+      outputPath: 'b.mp4',
+    }).hwaccelMode;
+  assert.strictEqual(mode('yuv420p10le', 'h264_nvenc'), 'auto');
+  assert.strictEqual(mode('yuv420p10le', 'hevc_nvenc'), 'cuda');
+  assert.strictEqual(mode('yuv420p', 'h264_nvenc'), 'cuda');
+  assert.strictEqual(mode('yuv420p10le', 'hevc_nvenc', { pixFmt: 'yuv420p' }), 'auto');
+});
+
+test('chiudendo l’app il file a metà viene tolto subito', async () => {
+  const output = path.join(work, 'chiusura.mp4');
+  const promise = runCompress(output, { preset: 'placebo', videoEncoder: 'libx264', resolution: '2160p', noUpscale: false });
+  promise.catch(() => {});
+  const parts = () => fs.readdirSync(work).filter((name) => name.includes('.moliparts-'));
+  for (let i = 0; i < 100 && !parts().length; i += 1) await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.ok(parts().length, 'compressione mai partita');
+  promise.stopNow();
+  assert.strictEqual(parts().length, 0);
+  await assert.rejects(promise, /annullata/);
+});
+
 async function run() {
   let passed = 0;
   makeSource();

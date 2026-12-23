@@ -5,7 +5,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { samePath } = require('./media-core');
-const { spawn, execFile } = require('child_process');
+const { spawn, spawnSync, execFile } = require('child_process');
 
 const isWin = process.platform === 'win32';
 const DEV_NULL = isWin ? 'NUL' : '/dev/null';
@@ -315,17 +315,20 @@ function resolveScale(source, options) {
   }
 
   const heights = { '2160p': 2160, '1440p': 1440, '1080p': 1080, '720p': 720, '480p': 480, '360p': 360 };
-  const targetHeight = heights[resolution];
-  if (!targetHeight) return null;
-  if (noUpscale && video.height <= targetHeight) return null;
-  return `scale=-2:${targetHeight}:flags=lanczos`;
+  const target = heights[resolution];
+  if (!target) return null;
+  // "1080p" e` il lato corto: un video verticale 1080x1920 resta com'e`.
+  const vertical = video.height > video.width;
+  if (noUpscale && Math.min(video.width, video.height) <= target) return null;
+  return vertical ? `scale=${target}:-2:flags=lanczos` : `scale=-2:${target}:flags=lanczos`;
 }
 
 function escapeFilterValue(value) {
   return String(value)
     .replace(/\\/g, '/')
     .replace(/:/g, '\\:')
-    .replace(/'/g, "\\'")
+    // Tra apici FFmpeg non ha escape: si chiude, si scrive \' e si riapre.
+    .replace(/'/g, "'\\\\\\''")
     .replace(/\[/g, '\\[')
     .replace(/\]/g, '\\]')
     .replace(/,/g, '\\,')
@@ -450,6 +453,15 @@ function resolvePixelFormat(encoder, videoTrack, requested) {
   if (encoder.codec === 'h264') return 'yuv420p';
   if (encoder.hardware) return 'p010le';
   return 'yuv420p10le';
+}
+
+/** True se la sorgente ha gia` il formato chiesto (nessuna conversione). */
+function keepsPixelFormat(videoTrack, requested) {
+  if (requested === 'auto') return true;
+  const source = String((videoTrack && videoTrack.pixFmt) || '');
+  if (/^(?:yuv420p|nv12)$/.test(requested)) return /^(?:yuvj?420p|nv12)$/.test(source);
+  if (/^(?:yuv420p10le|p010le)$/.test(requested)) return /^(?:yuv420p10le|p010le)$/.test(source);
+  return false;
 }
 
 function buildVideoArgs(encoderId, options) {
@@ -708,6 +720,7 @@ function buildCompressPlan({ source, options, outputPath }) {
   const subtitles = buildSubtitleSelection(source, subtitleOptions, container);
   warnings.push(...subtitles.warnings);
 
+  let targetBytes = 0;
   if (selectedOptions.qualityMode === 'target') {
     const targetMB = clamp(num(selectedOptions.targetSizeMB, 0), 1, 1024 * 1024);
     const audioKbps = audio.tracks.length
@@ -722,6 +735,7 @@ function buildCompressPlan({ source, options, outputPath }) {
             ? 700
             : Math.max(8, num(selectedOptions.audioBitrate, 128)))
       : 0;
+    targetBytes = targetMB * 1024 * 1024;
     const totalKbps = (targetMB * 8 * 1024) / duration;
     selectedOptions.bitrate = Math.max(50, Math.round(totalKbps - audioKbps));
     // A due passate il bitrate viene centrato sul target; gli encoder hardware
@@ -744,7 +758,10 @@ function buildCompressPlan({ source, options, outputPath }) {
   // Con NVENC e nessun filtro video le frame restano sulla GPU (CUDA): evita il
   // download in RAM e su 4K è più veloce. Con i filtri serve il percorso "auto",
   // che riporta le frame in memoria per i filtri software.
-  const cudaFastPath = useHwAccel && encoder.family === 'nvenc' && !videoFilters;
+  // Se pero` va cambiato formato dei pixel (10 bit verso H.264, o una scelta
+  // esplicita) le frame devono passare dalla memoria.
+  const cudaFastPath =
+    useHwAccel && encoder.family === 'nvenc' && !videoFilters && keepsPixelFormat(videoTrack, selectedOptions.pixFmt);
   if (cudaFastPath) {
     // Con frame CUDA non va forzato -pix_fmt: FFmpeg inserirebbe un auto_scale
     // impossibile tra il formato hardware e quello richiesto. NVENC sceglie
@@ -857,6 +874,7 @@ function buildCompressPlan({ source, options, outputPath }) {
     seekArgs,
     trimArgs,
     afterInputArgs,
+    targetBytes,
     burned: Boolean(burnTrack),
     loudnorm: audio.loudnorm,
     filterComplex,
@@ -1230,6 +1248,9 @@ function compressVideo({ ffmpegPath, ffprobePath, sourcePath, options, outputPat
       if (!fs.existsSync(tempOutput)) throw new Error('FFmpeg non ha creato il file finale');
       const stat = fs.statSync(tempOutput);
       if (!stat.size) throw new Error('Il file compresso è vuoto');
+      if (plan.targetBytes && stat.size > plan.targetBytes * 1.05) {
+        warnings.push('Più pesante della dimensione chiesta: per scendere ancora riduci audio, risoluzione o durata.');
+      }
       try {
         if (isWin && fs.existsSync(outputPath)) fs.rmSync(outputPath, { force: true });
         fs.renameSync(tempOutput, outputPath);
@@ -1303,6 +1324,23 @@ function compressVideo({ ffmpegPath, ffprobePath, sourcePath, options, outputPat
   promise.cancel = () => {
     cancelled = true;
     killTree(child);
+  };
+
+  // Alla chiusura dell'app non c'e` tempo per aspettare: si ferma FFmpeg e si
+  // toglie subito il file a meta`.
+  promise.stopNow = () => {
+    cancelled = true;
+    if (!child || !child.pid) return;
+    if (isWin) {
+      spawnSync('taskkill', ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true, timeout: 5000 });
+    } else {
+      child.kill('SIGKILL');
+    }
+    try {
+      if (tempOutput) fs.rmSync(tempOutput, { force: true, maxRetries: 5, retryDelay: 100 });
+    } catch {
+      /* file gia` tolto */
+    }
   };
 
   return promise;

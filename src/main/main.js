@@ -148,7 +148,8 @@ function createWindow() {
       event.preventDefault();
     }
     if (input.control && input.key.toLowerCase() === 'r') {
-      mainWindow.webContents.reload();
+      // Ricaricando a meta` lavoro la pagina perderebbe il pulsante Annulla.
+      if (!exporting && !compressing) mainWindow.webContents.reload();
       event.preventDefault();
     }
   });
@@ -160,24 +161,27 @@ function createWindow() {
 
   mainWindow.on('closed', () => {
     mainWindow = null;
-    if (currentExport) {
-      try {
-        currentExport.cancel();
-      } catch {
-        /* ignore */
-      }
-      currentExport = null;
-    }
-    if (currentCompress) {
-      try {
-        currentCompress.cancel();
-      } catch {
-        /* ignore */
-      }
-      currentCompress = null;
-    }
+    stopWork();
+    // Le finestre nascoste che cercano un video terrebbero l'app accesa senza
+    // nulla da vedere, e un secondo avvio non aprirebbe niente.
+    if (process.platform !== 'darwin') app.quit();
   });
 }
+
+/** Ferma FFmpeg e toglie i file a meta` prima di uscire. */
+function stopWork() {
+  for (const work of [currentExport, currentCompress]) {
+    try {
+      if (work) work.stopNow();
+    } catch {
+      /* ignore */
+    }
+  }
+  currentExport = null;
+  currentCompress = null;
+}
+
+const OPENABLE = /\.(?:mp4|mkv|mov|webm|avi|m4v|ts|gif|mp3|m4a|aac|opus|ogg|flac|wav|png|jpe?g|webp)$/i;
 
 function shellReveal(target) {
   if (!target || typeof target !== 'string') return false;
@@ -349,8 +353,7 @@ function registerIpc() {
     return editor().analyze(filePath);
   });
 
-  ipcMain.handle('editor:export', async (event, project) => {
-    if (exporting) throw new Error('C\'è già un\'esportazione in corso');
+  const runExport = async (event, project) => {
     if (!project || !Array.isArray(project.clips) || !project.clips.length) {
       throw new Error('Aggiungi almeno una clip alla timeline');
     }
@@ -384,7 +387,6 @@ function registerIpc() {
       outputPath = path.join(outputParts.dir, `${outputParts.name}.${extension}`);
     }
 
-    exporting = true;
     let lastSent = 0;
     const promise = editor().exportProject(project, outputPath, (progress) => {
       const now = Date.now();
@@ -398,15 +400,20 @@ function registerIpc() {
       const result = await promise;
       return { ok: true, ...result };
     } catch (error) {
-      if (/cancelled|annullat/i.test(String(error && error.message))) {
-        try {
-          fs.unlinkSync(outputPath);
-        } catch {
-          /* ignore */
-        }
-        return { ok: false, canceled: true };
-      }
+      // Il file a meta` lo toglie gia` l'esportazione, e solo se l'ha scritto
+      // lei: qui non si cancella nulla dell'utente.
+      if (/cancelled|annullat/i.test(String(error && error.message))) return { ok: false, canceled: true };
       throw error;
+    }
+  };
+
+  // Occupato gia` mentre si sceglie il file: un secondo clic non deve far
+  // partire due lavori insieme.
+  ipcMain.handle('editor:export', async (event, project) => {
+    if (exporting) throw new Error('C\'è già un\'esportazione in corso');
+    exporting = true;
+    try {
+      return await runExport(event, project);
     } finally {
       exporting = false;
       currentExport = null;
@@ -476,8 +483,7 @@ function registerIpc() {
     });
   });
 
-  ipcMain.handle('compress:start', async (event, payload) => {
-    if (compressing) throw new Error('C\'è già una compressione in corso');
+  const runCompress = async (event, payload) => {
     const sourcePath = payload && payload.sourcePath;
     if (!sourcePath || typeof sourcePath !== 'string') throw new Error('Scegli un video da comprimere');
     if (!fs.existsSync(sourcePath)) throw new Error('Il file scelto non esiste più');
@@ -487,7 +493,12 @@ function registerIpc() {
       ? options.container
       : 'mp4';
     const extension = compressCore().containerExtension(container);
-    let outputPath = payload && payload.outputPath ? path.resolve(payload.outputPath) : null;
+    // Un nome senza percorso finisce nella cartella delle compressioni.
+    let outputPath =
+      payload && payload.outputPath
+        ? path.resolve(settings.ensure('compressDir') || defaultDownloads(), String(payload.outputPath))
+        : null;
+    const typed = Boolean(outputPath);
     const win = BrowserWindow.fromWebContents(event.sender);
 
     if (!outputPath) {
@@ -515,9 +526,12 @@ function registerIpc() {
     if (path.resolve(outputPath).toLowerCase() === path.resolve(sourcePath).toLowerCase()) {
       throw new Error('Il file finale deve essere diverso dal video di partenza');
     }
+    // Percorso scritto a mano: prima di sostituire un file si chiede conferma.
+    if (typed && !payload.overwrite && fs.existsSync(outputPath)) {
+      return { ok: false, exists: true, name: path.basename(outputPath) };
+    }
 
     const tools = binaries.getBinaries();
-    compressing = true;
     let lastSent = 0;
     const promise = compressCore().compressVideo({
       ffmpegPath: tools.ffmpeg.path,
@@ -542,6 +556,14 @@ function registerIpc() {
         return { ok: false, canceled: true };
       }
       throw error;
+    }
+  };
+
+  ipcMain.handle('compress:start', async (event, payload) => {
+    if (compressing) throw new Error('C\'è già una compressione in corso');
+    compressing = true;
+    try {
+      return await runCompress(event, payload);
     } finally {
       compressing = false;
       currentCompress = null;
@@ -630,18 +652,21 @@ function registerIpc() {
     return true;
   });
 
+  // Si aprono cartelle, video, audio e immagini; ogni altro file si mostra
+  // soltanto: la pagina non deve poter avviare un programma.
   ipcMain.handle('shell:open', async (_event, target) => {
-    if (!target || typeof target !== 'string') return false;
+    if (typeof target !== 'string' || !OPENABLE.test(target)) return shellReveal(target);
     const resolved = path.resolve(target);
     if (!fs.existsSync(resolved)) return false;
-    const error = await shell.openPath(resolved);
-    return !error;
+    return !(await shell.openPath(resolved));
   });
 }
 
 downloader.onUpdate((job) => broadcast('download:update', job));
 
 app.whenReady().then(() => {
+  // Seconda istanza: si chiude senza aprire finestre ne` toccare i file.
+  if (!gotLock) return;
   app.setAppUserModelId('com.moli.molidowloader');
   let documentsDir = '';
   try {
@@ -650,11 +675,8 @@ app.whenReady().then(() => {
     documentsDir = '';
   }
   settings.setBase(defaultDownloads(), documentsDir);
-  // La seconda istanza si sta chiudendo: non deve toccare i file della prima.
-  if (gotLock) {
-    binaries.removeOldEngines();
-    removeStaleTempDirs();
-  }
+  binaries.removeOldEngines();
+  removeStaleTempDirs();
   registerIpc();
   createWindow();
   // Cartelle e controllo aggiornamenti arrivano dopo il primo paint: l'avvio
@@ -690,18 +712,5 @@ app.on('before-quit', () => {
       /* l'updater non e` mai stato caricato */
     }
   }
-  if (currentExport) {
-    try {
-      currentExport.cancel();
-    } catch {
-      /* ignore */
-    }
-  }
-  if (currentCompress) {
-    try {
-      currentCompress.cancel();
-    } catch {
-      /* ignore */
-    }
-  }
+  stopWork();
 });

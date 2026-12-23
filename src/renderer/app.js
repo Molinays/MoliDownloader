@@ -918,8 +918,15 @@ function bindEvents() {
     hideTimer = setTimeout(() => setDropOverlay(false), 500);
   };
 
+  const isLinkDrag = (event) =>
+    Boolean(event.dataTransfer && Array.from(event.dataTransfer.types).includes('text/uri-list'));
+
   document.addEventListener('dragover', (event) => {
-    if (!isExternalFileDrag(event)) return;
+    if (!isExternalFileDrag(event)) {
+      // Un link trascinato dal browser: si può lasciare ovunque nella finestra.
+      if (isLinkDrag(event)) event.preventDefault();
+      return;
+    }
     // Impedisce a Electron di aprire il file al posto dell'app.
     event.preventDefault();
     const overCompress = compressDrop && event.target instanceof Element && event.target.closest('#compressDrop');
@@ -962,7 +969,13 @@ function bindEvents() {
     }
     const text = event.dataTransfer ? event.dataTransfer.getData('text') : '';
     if (text && /^https?:\/\//i.test(text.trim())) {
-      setLinkValue(text.trim());
+      const field = event.target instanceof Element && event.target.closest('input, textarea');
+      // Testo spostato dentro una casella: ci pensa già il browser.
+      if (field && !isLinkDrag(event)) return;
+      event.preventDefault();
+      const link = text.trim();
+      const current = $('urlInput').value.trim();
+      if (!current.split(/\s+/).includes(link)) setLinkValue(current ? `${current}\n${link}` : link);
       switchView('download');
       return;
     }
@@ -1189,14 +1202,7 @@ async function persistFolderInput(which) {
   if (!input || !key) return;
   const value = (input.value || '').trim();
   if (state.settings[key] === value) return;
-  try {
-    const saved = await api.settingsSet({ [key]: value });
-    state.settings = { ...state.settings, ...(saved || {}) };
-  } catch {
-    /* l'impostazione resta in memoria per questa sessione */
-  }
-  syncFolderInputs();
-  renderDirs();
+  await saveFolder(key, value);
 }
 
 function folderInput(which) {
@@ -1409,7 +1415,7 @@ function onJobUpdate(job) {
     }
   }
 
-  renderJobs();
+  scheduleJobsRender();
   if (state.logJobId === job.id) loadLog(job.id);
 }
 
@@ -1443,7 +1449,7 @@ function jobCardHtml(job, compact = false) {
   const id = esc(job.id);
 
   const meta = [];
-  if (job.playlist && job.linkKind === 'playlist' && job.playlistTotal) meta.push(`${job.playlistTotal} elementi`);
+  if (job.playlist && job.playlistKind === 'link' && job.playlistTotal) meta.push(`${job.playlistTotal} elementi`);
   if (status === 'running') {
     meta.push(`${percent.toFixed(0)}%`);
     if (job.size) meta.push(esc(job.size));
@@ -1486,7 +1492,7 @@ function jobCardHtml(job, compact = false) {
     `<div class="job-card ${status}${compact ? ' job-card-child' : ''}" data-key="${id}">`,
     '<div class="job-header">',
     `<span class="job-url" title="${esc(job.url)}">${esc(title)}</span>`,
-    job.playlist && job.linkKind === 'playlist' ? '<span class="job-group-tag">Playlist</span>' : '',
+    job.playlist && job.playlistKind === 'link' ? '<span class="job-group-tag">Playlist</span>' : '',
     `<span class="job-status ${status}">${jobStatusLabel(status)}</span>`,
     '</div>',
     status === 'running' ? `<div class="progress-bar"><div class="progress-fill" style="width:${percent}%"></div></div>` : '',
@@ -1539,6 +1545,27 @@ function paintJobs(container, html) {
   morphChildren(container, template.content);
 }
 
+/* Una playlist manda molti eventi insieme: la lista si ridisegna al massimo venti volte al secondo. */
+let jobsRenderPending = false;
+
+function scheduleJobsRender() {
+  if (jobsRenderPending) return;
+  jobsRenderPending = true;
+  setTimeout(() => {
+    jobsRenderPending = false;
+    renderJobs();
+  }, 50);
+}
+
+/** Stato di una playlist: conta anche i brani annullati e quelli in attesa. */
+function groupStatus(list) {
+  const has = (status) => list.some((job) => job.status === status);
+  if (has('running')) return 'running';
+  if (has('queued')) return 'queued';
+  if (has('error')) return 'error';
+  return has('cancelled') ? 'cancelled' : 'done';
+}
+
 function renderJobs() {
   const container = $('jobsList');
   const jobs = Array.from(state.jobs.values()).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
@@ -1566,11 +1593,10 @@ function renderJobs() {
   const blocks = singles.map((job) => ({ at: job.createdAt || 0, html: jobCardHtml(job) }));
   for (const [name, list] of groups) {
     const done = list.filter((job) => job.status === 'done').length;
-    const failed = list.some((job) => job.status === 'error');
-    const running = list.some((job) => job.status === 'running');
     const percent = list.reduce((sum, job) => sum + clamp(Number(job.progress) || 0, 0, 100), 0) / list.length;
     const collapsed = state.collapsedPlaylists.has(name);
-    const status = done === list.length ? 'done' : failed && !running ? 'error' : running ? 'running' : 'queued';
+    const status = groupStatus(list);
+    const active = status === 'running' || status === 'queued';
     const at = Math.max(...list.map((job) => job.createdAt || 0));
     blocks.push({
       at,
@@ -1583,7 +1609,8 @@ function renderJobs() {
         `<span class="job-group-count">${done}/${list.length}</span>`,
         `<span class="job-status ${status}">${jobStatusLabel(status)}</span>`,
         '</button>',
-        status === 'done' ? '' : `<div class="progress-bar"><div class="progress-fill" style="width:${percent}%"></div></div>`,
+        !active ? '' : `<div class="progress-bar"><div class="progress-fill" style="width:${percent}%"></div></div>`,
+        active ? `<div class="job-actions"><button class="btn-sm btn-cancel" data-action="cancel-group" data-group="${esc(name)}">Annulla tutti</button></div>` : '',
         `<div class="job-group-body"${collapsed ? ' hidden' : ''}>${list.map((job) => jobCardHtml(job, true)).join('')}</div>`,
         '</div>',
       ].join(''),
@@ -1601,6 +1628,8 @@ function onJobsClick(event) {
 
   if (action === 'cancel') {
     cancelJob(button.dataset.id);
+  } else if (action === 'cancel-group') {
+    cancelGroup(button.dataset.group || '');
   } else if (action === 'log') {
     openLog(button.dataset.id);
   } else if (action === 'explain') {
@@ -1611,6 +1640,8 @@ function onJobsClick(event) {
   } else if (action === 'signin') {
     signInAndRetry(button.dataset.account, button.dataset.id);
   } else if (action === 'editor') {
+    // La modalità semplice nasconde le schede: dall'editor non si tornerebbe più.
+    if (state.mode === 'easy') applyMode('advanced', { silent: true });
     switchView('editor');
     addPathsToEditor([button.dataset.path]);
   } else if (action === 'reveal') {
@@ -1649,6 +1680,31 @@ async function cancelJob(id) {
   }
 }
 
+async function cancelGroup(name) {
+  const active = () =>
+    Array.from(state.jobs.values()).filter(
+      (job) => job.playlist === name && job.playlistKind !== 'link' && ['queued', 'running'].includes(job.status),
+    );
+  const count = active().length;
+  if (!count) return;
+  const confirmed = await openConfirm({
+    title: 'Annullare tutta la playlist?',
+    message: `"${name}": ${count === 1 ? '1 brano non verrà scaricato' : `${count} brani non verranno scaricati`}. Quelli già completati restano.`,
+    confirmLabel: 'Annulla tutti',
+    keepLabel: 'Continua',
+  });
+  if (!confirmed) return;
+  try {
+    // Prima quelli in attesa: altrimenti ogni posto liberato ne farebbe partire uno.
+    const list = active().sort((a, b) => (a.status === 'running') - (b.status === 'running'));
+    for (const job of list) await api.cancelDownload(job.id);
+    toast('Playlist annullata');
+    await refreshJobs();
+  } catch (error) {
+    toast(errorMessage(error), 'err');
+  }
+}
+
 async function clearDone() {
   try {
     const jobs = await api.clearFinished();
@@ -1666,6 +1722,8 @@ async function openLog(id) {
   $('logModal').classList.add('open');
   $('logModal').setAttribute('aria-hidden', 'false');
   await loadLog(id);
+  // Chiuso mentre si leggeva: senza questo il timer resterebbe acceso.
+  if (state.logJobId !== id) return;
   clearInterval(state.logTimer);
   state.logTimer = setInterval(() => loadLog(state.logJobId), 1000);
 }
@@ -1912,6 +1970,8 @@ function startSequenceClip() {
     video.addEventListener(
       'loadedmetadata',
       () => {
+        // Passando in fretta alla clip dopo, questo evento può essere il suo.
+        if (video.dataset.clipId !== clip.id) return;
         if (state.previewMode === 'sequence' && state.previewIndex >= 0) play();
       },
       { once: true },
@@ -4098,9 +4158,11 @@ function compressGeometry(video) {
       height = Math.max(2, Math.round((croppedH * scale) / 2) * 2);
     }
   } else if (COMPRESS_RESOLUTIONS[resolution]) {
+    // Lato corto, come nella compressione: un video verticale non si rimpicciolisce.
     const target = COMPRESS_RESOLUTIONS[resolution];
-    if (target < croppedH || !noUpscale) {
-      const scale = target / croppedH;
+    const shortSide = Math.min(croppedW, croppedH);
+    if (target < shortSide || !noUpscale) {
+      const scale = target / shortSide;
       width = Math.max(2, Math.round((croppedW * scale) / 2) * 2);
       height = Math.max(2, Math.round((croppedH * scale) / 2) * 2);
     }
@@ -4657,7 +4719,7 @@ function setCompressBusy(busy) {
   $('compressOutput').disabled = busy;
 }
 
-async function startCompress() {
+async function startCompress(overwrite = false) {
   if (state.compressBusy) return;
   if (!state.compressSource) {
     toast('Prima scegli un video da comprimere', 'err');
@@ -4685,13 +4747,24 @@ async function startCompress() {
   $('compressStatus').textContent = 'Preparo la compressione...';
   setCompressBusy(true);
   updateCompressSummary();
+  let replace = false;
 
   try {
     const result = await api.startCompress({
       sourcePath: state.compressSource.path,
       options: collectCompressOptions(),
       outputPath: $('compressOutput').value.trim(),
+      overwrite: overwrite === true || $('compressOutput').value.trim() === state.compressOutputChosen,
     });
+    if (result && result.exists) {
+      $('compressStatus').textContent = 'Pronto.';
+      replace = await openConfirm({
+        title: 'Sostituire il file esistente?',
+        message: `"${result.name}" esiste già: il contenuto di adesso andrà perso.`,
+        confirmLabel: 'Sostituisci',
+        keepLabel: 'Tieni il file',
+      });
+    }
     if (result && result.canceled) {
       $('compressBar').style.width = '0%';
       $('compressStatus').textContent = 'Compressione annullata.';
@@ -4708,9 +4781,11 @@ async function startCompress() {
       toast(message, 'err');
     }
   } finally {
+    state.compressOutputChosen = '';
     setCompressBusy(false);
     updateCompressSummary();
   }
+  if (replace) await startCompress(true);
 }
 
 function showCompressResult(result) {
@@ -4718,7 +4793,7 @@ function showCompressResult(result) {
   state.compressPercent = 100;
   $('compressBar').style.width = '100%';
   $('compressOutput').value = result.path;
-  const saved = result.saved != null ? ` · -${Math.round(result.saved * 100)}%` : '';
+  const saved = result.saved >= 0.005 ? ` · -${Math.round(result.saved * 100)}%` : '';
   const encoderLabel = result.encoderLabel || result.encoder || '';
   $('compressStatus').textContent = `Completato: ${result.name} (${fmtBytes(result.size)}${saved})`;
   const details = [
@@ -4765,7 +4840,11 @@ async function browseCompressOutput() {
       container: compressContainer(),
       sourceName: state.compressSource ? state.compressSource.name : 'video',
     });
-    if (chosen) $('compressOutput').value = chosen;
+    if (chosen) {
+      $('compressOutput').value = chosen;
+      // La finestra di Windows ha già chiesto se sostituire: non lo si richiede.
+      state.compressOutputChosen = chosen;
+    }
   } catch (error) {
     toast(errorMessage(error), 'err');
   }
@@ -5332,6 +5411,11 @@ const TOUR_STEPS = [
 
 let tourActiveIndex = -1;
 
+// Ridimensionando la finestra il riquadro resterebbe sul punto sbagliato.
+window.addEventListener('resize', () => {
+  if (tourActiveIndex >= 0) showTourStep(tourActiveIndex);
+});
+
 function startTour(force = false) {
   if (!force) {
     try {
@@ -5392,7 +5476,7 @@ function showTourStep(index) {
       spotlight.style.height = `${rect.height + 12}px`;
 
       const cardWidth = 320;
-      const cardHeight = 180;
+      const cardHeight = card.offsetHeight || 210;
       let cardTop = rect.bottom + 14;
       let cardLeft = Math.max(16, Math.min(window.innerWidth - cardWidth - 20, rect.left));
 

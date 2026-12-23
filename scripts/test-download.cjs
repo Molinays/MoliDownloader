@@ -20,6 +20,8 @@ const accounts = require('../src/main/accounts');
 const errors = require('../src/shared/errors');
 const sites = require('../src/shared/sites');
 const links = require('../src/shared/links');
+const resolver = require('../src/main/resolver');
+const twitch = require('../src/main/twitch');
 
 const YTDLP = path.join(__dirname, '..', 'resources', 'ytd.exe');
 const work = fs.mkdtempSync(path.join(os.tmpdir(), 'moli-test-'));
@@ -236,6 +238,106 @@ test('motore scaricato solo se il checksum coincide', async () => {
     /checksum/,
   );
   assert.ok(!fs.existsSync(destination), 'il file rifiutato va cancellato');
+});
+
+test('nessun file yt-dlp.conf e link sempre in fondo dopo --', () => {
+  const list = args('https://youtu.be/x');
+  assert.ok(list.includes('--ignore-config'));
+  // Senza, il sorgente dell'audio prenderebbe il posto di un video omonimo appena finito.
+  assert.ok(args('https://youtu.be/x', { format: 'audio' }).includes('--no-overwrites'));
+  assert.deepStrictEqual(list.slice(-2), ['--', 'https://youtu.be/x']);
+});
+
+test('messaggi scritti dall’app riconosciuti anche in italiano', () => {
+  const kind = (message) => errors.explain(message, {}).kind;
+  assert.strictEqual(kind('yt-dlp non trovato: aggiornalo da Altre opzioni › Motore.'), 'engine');
+  assert.strictEqual(kind('FFmpeg non trovato'), 'engine');
+  assert.strictEqual(kind('Twitch sta ancora elaborando questo video: per ora c’è solo l’audio.'), 'twitchProcessing');
+  assert.strictEqual(kind('Nessun video trovato nella pagina: il sito non espone un flusso.'), 'unsupported');
+  assert.strictEqual(kind('HTTP Error 403: Forbidden — Il link del player potrebbe essere scaduto'), 'token');
+});
+
+test('titolo della pagina con apostrofi e attributi in altro ordine', () => {
+  assert.strictEqual(resolver.titleFromHtml('<meta property="og:title" content="L\'attacco dei giganti">'), "L'attacco dei giganti");
+  assert.strictEqual(resolver.titleFromHtml('<meta content="Titolo" property="og:title"><h1>Sinossi</h1>'), 'Titolo');
+});
+
+test('le pagine non possono puntare alla rete di casa', () => {
+  for (const url of ['http://127.0.0.1/a', 'http://192.168.1.1/x', 'http://localhost:80', 'http://[::1]/', 'http://10.0.0.2', 'http://nas/', 'http://172.20.0.1']) {
+    assert.ok(resolver.isLocalAddress(url), url);
+  }
+  for (const url of ['https://example.com', 'http://172.32.0.1', 'http://8.8.8.8', 'https://fdn.fr/', 'https://[2606:4700::1]/']) {
+    assert.ok(!resolver.isLocalAddress(url), url);
+  }
+});
+
+test('Twitch: qualità scelta rispettata, clip riconosciute', () => {
+  const variants = [
+    { group: 'chunked', height: 1080, bandwidth: 8, url: 'a' },
+    { group: '480p30', height: 480, bandwidth: 2, url: 'b' },
+    { group: '160p30', height: 160, bandwidth: 1, url: 'c' },
+    { group: 'audio_only', height: 0, bandwidth: 0, url: 'd' },
+  ];
+  assert.strictEqual(twitch.pickVideo(variants, 480)[0].url, 'b');
+  assert.strictEqual(twitch.pickVideo(variants, 0)[0].url, 'a');
+  assert.strictEqual(twitch.pickVideo(variants, 144)[0].url, 'c');
+  assert.strictEqual(links.info('https://www.twitch.tv/canale/clip/Abc').kind, 'clip');
+});
+
+test('nomi riservati da Windows ed emoji tagliate a metà', () => {
+  assert.strictEqual(downloader.safeFileName('NUL'), '_NUL');
+  assert.strictEqual(downloader.safeFileName('con. parte 2'), '_con. parte 2');
+  assert.strictEqual(downloader.safeFileName('Conte'), 'Conte');
+  assert.ok(downloader.safeFileName(`${'a'.repeat(89)}🎵`).isWellFormed());
+});
+
+test('yt-dlp vero: audio, video omonimo e playlist dal nome lungo', async () => {
+  if (!fs.existsSync(YTDLP)) return 'saltata: manca resources/ytd.exe';
+  const ffmpeg = require('ffmpeg-static');
+  const clip = path.join(work, 'sorgente.mp4');
+  const run = (file, list) =>
+    new Promise((resolve) => execFile(file, list, { encoding: 'utf8' }, (error, stdout) => resolve(String(stdout))));
+  await run(ffmpeg, ['-v', 'error', '-f', 'lavfi', '-i', 'color=size=64x64:rate=10', '-f', 'lavfi', '-i', 'sine', '-t', '1', '-pix_fmt', 'yuv420p', clip]);
+  const body = fs.readFileSync(clip);
+  const server = http.createServer((request, response) => {
+    response.writeHead(200, { 'content-type': 'video/mp4', 'content-length': body.length });
+    response.end(request.method === 'HEAD' ? undefined : body);
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const home = path.join(work, 'uscita');
+  const download = async (name, extra = {}) => {
+    const job = { log: [], files: [] };
+    const list = downloader.buildArgs(
+      `http://127.0.0.1:${server.address().port}/${name}.mp4`,
+      { output_dir: home, format: 'audio' },
+      '',
+      path.dirname(ffmpeg),
+      process.execPath,
+      { tempDir: path.join(work, 'temp'), ...extra },
+    );
+    for (const line of (await run(YTDLP, list)).split(/\r?\n/)) downloader.handleLine(job, line);
+    downloader.removeAudioSources(job);
+    return job;
+  };
+  try {
+    fs.mkdirSync(home, { recursive: true });
+    // Il video dell'utente con lo stesso nome non va né usato male né cancellato.
+    fs.copyFileSync(clip, path.join(home, 'mio.mp4'));
+    await download('mio');
+    assert.deepStrictEqual(fs.readdirSync(home).sort(), ['mio.mp3', 'mio.mp4']);
+    const again = await download('mio');
+    assert.ok(/già un file/.test(downloader.existingWarning(again)), 'manca l’avviso del file già presente');
+    // Senza omonimi il sorgente scaricato non resta in giro.
+    await download('solo');
+    assert.ok(!fs.existsSync(path.join(home, 'solo.mp4')) && fs.existsSync(path.join(home, 'solo.mp3')));
+    const folder = 'Le più belle canzoni italiane degli anni Ottanta e Novanta (Remastered Deluxe Edition)';
+    await download('uno', { title: 'Artista - Prima', playlistFolder: folder });
+    await download('due', { title: 'Artista - Seconda', playlistFolder: folder });
+    assert.deepStrictEqual(fs.readdirSync(path.join(home, folder)).sort(), ['Artista - Prima.mp3', 'Artista - Seconda.mp3']);
+  } finally {
+    server.close();
+  }
+  return undefined;
 });
 
 async function run() {

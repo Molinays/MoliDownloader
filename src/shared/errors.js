@@ -238,7 +238,7 @@ function text(value) {
 const RULES = [
   {
     kind: 'engine',
-    test: /yt-dlp not found|ffmpeg (?:not found|is missing)|engines? (?:are )?missing|spawn .*enoent/i,
+    test: /(?:yt-dlp|ffmpeg|ffprobe) non trovato|yt-dlp not found|ffmpeg (?:not found|is missing)|engines? (?:are )?missing|spawn .*enoent/i,
   },
   {
     kind: 'playlist',
@@ -282,7 +282,7 @@ const RULES = [
   },
   {
     kind: 'twitchProcessing',
-    test: /twitch is still processing|only audio is available right now/i,
+    test: /twitch sta ancora elaborando|twitch is still processing|only audio is available right now/i,
   },
   {
     kind: 'audioOnly',
@@ -294,7 +294,7 @@ const RULES = [
   },
   {
     kind: 'token',
-    test: /token (?:has )?expired|expired token|link may have expired|the player rejected the stream/i,
+    test: /token (?:has )?expired|expired token|link may have expired|link del player potrebbe essere scaduto|the player rejected the stream/i,
   },
   {
     kind: 'blocked',
@@ -314,7 +314,7 @@ const RULES = [
   },
   {
     kind: 'unsupported',
-    test: /unsupported url|no suitable extractor|is not a valid url|no video found on the page|this site is not supported|no video formats found/i,
+    test: /unsupported url|nessun video trovato nella pagina|no suitable extractor|is not a valid url|no video found on the page|this site is not supported|no video formats found/i,
   },
   {
     kind: 'format',

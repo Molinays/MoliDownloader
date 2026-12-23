@@ -24,6 +24,9 @@ const DEFAULT_TEMPLATE = '%(title)s.%(ext)s';
 const DESCRIPTION_SITES = ['tiktok', 'instagram', 'x', 'facebook'];
 
 const jobs = new Map();
+// Cartelle temporanee dei download in corso: contengono anche i cookie degli
+// account, quindi vanno cancellate pure se l'app si chiude a meta`.
+const tempDirs = new Set();
 const queue = [];
 let active = 0;
 const emitter = new EventEmitter();
@@ -141,7 +144,9 @@ function publicJob(job) {
 }
 
 function emit(job, immediate = false) {
-  if (!job) return;
+  // Un job tolto dalla coda (Rimuovi, Riprova) puo` finire di chiudersi dopo:
+  // un suo evento farebbe ricomparire la scheda.
+  if (!job || jobs.get(job.id) !== job) return;
   if (immediate) {
     if (job.emitTimer) {
       clearTimeout(job.emitTimer);
@@ -199,6 +204,9 @@ function addFile(job, filePath) {
   });
 }
 
+/** Nomi che Windows riserva ai dispositivi: "NUL.mp4" non e` un file. */
+const RESERVED_NAMES = /^(con|prn|aux|nul|com\d|lpt\d)(?=\s*(?:\.|$))/i;
+
 function safeFileName(value) {
   const cleaned = String(value || '')
     .replace(/[<>:"/\\|?*\u0000-\u001f]/g, '-')
@@ -207,7 +215,11 @@ function safeFileName(value) {
     .replace(/[. ]+$/g, '');
   // Windows ha un limite di percorso: un nome lungo quanto una sinossi fa
   // fallire la scrittura dei frammenti (ENOENT ...part-Frag).
-  return cleaned.slice(0, 90).replace(/[. ]+$/g, '');
+  return cleaned
+    .slice(0, 90)
+    .replace(/[\ud800-\udbff]$/, '') // emoji tagliata a meta`
+    .replace(/[. ]+$/g, '')
+    .replace(RESERVED_NAMES, '_$1');
 }
 
 /** Titoli dei player che non dicono nulla sul video: meglio il link. */
@@ -255,6 +267,18 @@ const PHASES = [
   ['[EmbedSubtitle]', 'Inserisco i sottotitoli…'],
 ];
 
+/** Copertina scaricata a pezzi, con un tetto: oltre il limite si rinuncia. */
+async function readLimited(response, limit) {
+  const chunks = [];
+  let total = 0;
+  for await (const chunk of response.body) {
+    total += chunk.length;
+    if (total > limit) return Buffer.alloc(0);
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks);
+}
+
 /** Cartella delle miniature della coda (temporanea, svuotata all'avvio). */
 function thumbsDir() {
   return path.join(os.tmpdir(), 'molidowloader-thumbs');
@@ -267,6 +291,8 @@ function thumbsDir() {
 async function fetchThumb(job) {
   try {
     const url = new URL(job.thumbUrl);
+    // L'indirizzo lo decide il sito: non deve far bussare l'app nella rete di casa.
+    if (resolver.isLocalAddress(url.href) && !resolver.isLocalAddress(job.url)) return;
     const response = await fetch(url, {
       signal: AbortSignal.timeout(10000),
       headers: { 'user-agent': resolver.UA || 'Mozilla/5.0', referer: `${new URL(job.url).origin}/` },
@@ -274,8 +300,8 @@ async function fetchThumb(job) {
     if (!response.ok) return;
     const type = String(response.headers.get('content-type') || '');
     if (!/^image\/(?:jpeg|png|webp|gif|avif)/i.test(type)) return;
-    const buffer = Buffer.from(await response.arrayBuffer());
-    if (!buffer.length || buffer.length > 8 * 1024 * 1024) return;
+    const buffer = await readLimited(response, 8 * 1024 * 1024);
+    if (!buffer.length) return;
     const ext = (type.match(/image\/(\w+)/) || [])[1] || 'jpg';
     fs.mkdirSync(thumbsDir(), { recursive: true });
     const file = path.join(thumbsDir(), `${job.id}.${ext}`);
@@ -293,6 +319,9 @@ function handleLine(job, rawLine) {
   // L'avanzamento arriva molte volte al secondo: nel log resta solo cio` che
   // serve a capire un errore (titoli, file, messaggi del sito).
   if (!line.startsWith('DLPROGRESS|')) addLog(job, line);
+  // Contati a parte: nelle playlist lunghe il log perde le righe piu` vecchie.
+  // La seconda forma e` di un'opzione rifiutata (es. limite di banda scritto male).
+  if (/^(?:ERROR:|yt-dlp\S*: error:)/.test(line)) (job.errorLines = job.errorLines || []).push(line);
 
   if (line.startsWith('TITLE|')) {
     const title = line.slice(6).trim();
@@ -345,6 +374,7 @@ function handleLine(job, rawLine) {
     const index = parseInt(indexRaw, 10);
     const total = parseInt(totalRaw, 10);
     if (Number.isFinite(index) && Number.isFinite(total) && total > 1) {
+      job.manyItems = true;
       const label = job.playlist ? 'Playlist' : 'Elemento';
       job.note = `${label} ${index}/${total}${titleRaw ? ` · ${titleRaw.trim().slice(0, 80)}` : ''}`;
       emit(job, true);
@@ -408,11 +438,42 @@ function handleLine(job, rawLine) {
     emit(job);
   }
 
-  const destination = line.match(/^\[(?:download|Merger|ExtractAudio|MoveFiles)\][^"]*?"(.+?)"/);
-  if (destination) addFile(job, destination[1]);
+  // I file finiti arrivano da FILE|: queste righe servono solo a sapere che
+  // cosa ha spostato yt-dlp e che cosa c'era gia`.
+  const moved = line.match(/^\[MoveFiles\] Moving file ".+" to "(.+)"$/);
+  if (moved) (job.moved = job.moved || []).push(moved[1]);
+  const existing = line.match(/^\[download\] (.+) has already been downloaded$/);
+  if (existing) (job.existing = job.existing || []).push(existing[1]);
+}
 
-  const destination2 = line.match(/^\[(?:ExtractAudio|MoveFiles|download)\]\s+(?:Destination|Moving file .* to):\s*(.+)$/);
-  if (destination2) addFile(job, destination2[1]);
+/**
+ * Per l'audio yt-dlp scarica prima un file sorgente (webm, mp4) e poi lo
+ * cancella. Con un video dallo stesso nome gia` in cartella userebbe quello, e
+ * lo cancellerebbe: per questo si passa -k e qui si toglie solo il sorgente che
+ * yt-dlp ha appena spostato, mai un file che c'era prima.
+ */
+function removeAudioSources(job) {
+  const kept = new Set(job.files.map((file) => file.path.toLowerCase()));
+  for (const moved of job.moved || []) {
+    const file = path.resolve(moved);
+    if (kept.has(file.toLowerCase()) || !/\.(?:webm|mp4|m4a|mkv|mov|flv|ts|ogg|opus|mp3|aac|wav|flac|weba|3gp)$/i.test(file)) continue;
+    try {
+      fs.rmSync(file, { force: true });
+    } catch {
+      /* file in uso: resta nella cartella */
+    }
+  }
+  job.moved = [];
+}
+
+/** Avviso per i file che erano gia` nella cartella e non sono stati riscaricati. */
+function existingWarning(job) {
+  const existing = new Set((job.existing || []).map((file) => path.resolve(file).toLowerCase()));
+  const count = job.files.filter((file) => existing.has(file.path.toLowerCase())).length;
+  if (!count) return '';
+  return job.files.length === 1
+    ? 'Nella cartella c’era già un file con questo nome: non è stato scaricato di nuovo.'
+    : `${count} ${count === 1 ? 'era' : 'erano'} già nella cartella: non ${count === 1 ? 'è stato scaricato' : 'sono stati scaricati'} di nuovo.`;
 }
 
 function buildArgs(url, settings, ytdlpPath, ffmpegDir, jsRuntime, extra = {}) {
@@ -436,14 +497,17 @@ function buildArgs(url, settings, ytdlpPath, ffmpegDir, jsRuntime, extra = {}) {
   // che espande i brani in job separati, il nome arriva già dall'album.
   const folderTemplate =
     extra.playlistFolder === 'auto'
-      ? '%(playlist_title)s'
+      ? '%(playlist_title).90s'
       : extra.playlistFolder
         ? safeFileName(extra.playlistFolder).replace(/%/g, '%%')
         : '';
-  const template =
-    folderTemplate && !/%\(playlist_(?:title|id|index)\)s/.test(baseTemplate)
-      ? `${folderTemplate}/${baseTemplate}`
-      : baseTemplate;
+  const inFolder = Boolean(folderTemplate) && !/%\(playlist_(?:title|id|index)\)s/.test(baseTemplate);
+  // Il limite di 90 caratteri di yt-dlp conta anche la cartella: con una
+  // playlist dal nome lungo i titoli sparivano e i brani finivano tutti nello
+  // stesso file. In cartella il titolo si accorcia da solo e il limite sale.
+  const template = inFolder
+    ? `${folderTemplate}/${baseTemplate === DEFAULT_TEMPLATE ? '%(title).90s.%(ext)s' : baseTemplate}`
+    : baseTemplate;
   fs.mkdirSync(outputDir, { recursive: true });
 
   const fmt = settings.format === 'audio' ? 'audio' : 'video';
@@ -451,6 +515,12 @@ function buildArgs(url, settings, ytdlpPath, ffmpegDir, jsRuntime, extra = {}) {
   const retries = Math.max(1, Math.min(99, parseInt(settings.retries, 10) || 10));
   const fragments = Math.max(1, Math.min(16, parseInt(settings.concurrent_fragments, 10) || 8));
   const args = [
+    // Un yt-dlp.conf lasciato nella cartella dei download verrebbe letto ed
+    // eseguito (anche --exec): contano solo le impostazioni dell'app.
+    '--ignore-config',
+    // --print azzittisce yt-dlp: senza questo la coda non sa quando unisce,
+    // converte o trova un file gia` scaricato.
+    '--no-quiet',
     '--color',
     'no_color',
     '--newline',
@@ -477,8 +547,12 @@ function buildArgs(url, settings, ytdlpPath, ffmpegDir, jsRuntime, extra = {}) {
     'after_move:FILE|%(filepath)j',
     '--no-mtime',
     '--trim-filenames',
-    '90',
+    inFolder ? '181' : '90',
     '--windows-filenames',
+    '--replace-in-metadata',
+    'title',
+    '(?i)^(con|prn|aux|nul|com\\d|lpt\\d)(?=\\s*(?:\\.|$))',
+    '_\\1',
     // `-o` deve restare relativo: con un percorso assoluto yt-dlp ignora
     // `--paths temp:`, lasciando i frammenti .part nella cartella finale.
     '--paths',
@@ -520,7 +594,9 @@ function buildArgs(url, settings, ytdlpPath, ffmpegDir, jsRuntime, extra = {}) {
 
   const audioFormat = String(settings.audio_format || 'mp3');
   if (fmt === 'audio') {
-    args.push('-x', '--audio-format', audioFormat);
+    // --no-overwrites: se nel frattempo un altro download ha creato il video
+    // omonimo, il sorgente dell'audio resta in temp invece di prenderne il posto.
+    args.push('-x', '-k', '--no-overwrites', '--audio-format', audioFormat);
     if (audioFormat === 'm4a') args.push('-S', 'lang,quality,acodec:aac');
     const bitrate = String(settings.audio_quality || '192').replace(/[^0-9]/g, '');
     if (bitrate && audioFormat !== 'wav' && audioFormat !== 'flac') {
@@ -570,7 +646,7 @@ function buildArgs(url, settings, ytdlpPath, ffmpegDir, jsRuntime, extra = {}) {
   if ((settings.proxy || '').trim()) args.push('--proxy', settings.proxy.trim());
   if (settings.geo_bypass) args.push('--geo-bypass');
 
-  args.push(url);
+  args.push('--', url);
   return args;
 }
 
@@ -664,28 +740,29 @@ function runYtDlp(job, executable, args) {
   });
 }
 
-function errorFromLog(job, from) {
-  const lines = job.log.slice(from);
-  const errorLine = [...lines].reverse().find((line) => /ERROR:|error:/i.test(line));
-  return errorLine ? errorLine.replace(/^ERROR:\s*/i, '').slice(0, 400) : '';
+/** Ultimo errore del tentativo in corso. */
+function lastError(job) {
+  const line = (job.errorLines || []).at(-1) || '';
+  return line.replace(/^(?:ERROR:|yt-dlp\S*: error:)\s*/i, '').slice(0, 400);
 }
 
 /** Risolve il link del sito con il resolver dedicato, con un nuovo tentativo. */
 async function resolveLink(job) {
   let resolved = null;
   let resolveError = null;
-  for (let attempt = 0; attempt < 2 && !resolved; attempt += 1) {
+  const cancelled = () => job.cancelled;
+  for (let attempt = 0; attempt < 2 && !resolved && !job.cancelled; attempt += 1) {
     if (attempt > 0) {
       addLog(job, '[app] Resolving the link again...');
       await new Promise((resolve) => setTimeout(resolve, 2500));
     }
     try {
-      resolved = await resolver.resolve(job.url, (line) => addLog(job, `[resolve] ${line}`));
+      resolved = await resolver.resolve(job.url, (line) => addLog(job, `[resolve] ${line}`), { cancelled });
     } catch (error) {
       resolveError = error;
     }
   }
-  if (!resolved) throw resolveError;
+  if (!resolved) throw resolveError || new Error('Annullato');
   if (resolved.title && !job.title) job.title = resolved.title;
   job.resolvedFrom = job.url;
   emit(job, true);
@@ -726,7 +803,9 @@ async function removeJobLeftovers(job, tempDir) {
         /* file già chiusi o cartella rimossa */
       }
     }
-    if (!outputDir) continue;
+    // Senza un nome non si sa quali siano i propri: in cartella potrebbe esserci
+    // il .part di un altro programma (Firefox usa la stessa estensione).
+    if (!outputDir || !stem) continue;
     let names = [];
     try {
       names = fs.readdirSync(outputDir);
@@ -735,7 +814,7 @@ async function removeJobLeftovers(job, tempDir) {
     }
     for (const name of names) {
       if (!isPartialFile(name)) continue;
-      if (stem && !name.startsWith(stem) && !/\.part-Frag\d+/i.test(name)) continue;
+      if (!name.startsWith(stem)) continue;
       if (ownedByAnotherJob(job, name)) continue;
       const file = path.join(outputDir, name);
       try {
@@ -841,6 +920,7 @@ async function runJob(job) {
 
   try {
     tempDir = fs.mkdtempSync(path.join(os.tmpdir(), `molidowloader-${job.id}-`));
+    tempDirs.add(tempDir);
     const tools = await binaries.ensureToolLinks();
     let ytdlp = binaries.getBinaries().ytdlp;
     if (!ytdlp.path) {
@@ -969,7 +1049,7 @@ async function runJob(job) {
           } else if (strategy.tiktok) {
             found = await tiktok.resolve(job.url, log);
           } else {
-            found = await resolver.resolveAuto(job.url, log);
+            found = await resolver.resolveAuto(job.url, log, { cancelled: () => job.cancelled });
           }
           if (!found || !found.url) {
             throw new Error('Nessun video trovato nella pagina: il sito non espone un flusso scaricabile.');
@@ -1005,7 +1085,8 @@ async function runJob(job) {
       });
       const wholePlaylist = !args.includes('--no-playlist');
       addLog(job, `[app] yt-dlp ${ytdlp.version || ''} started (${wholePlaylist ? 'playlist' : 'single video'})`);
-      const logStart = job.log.length;
+      job.errorLines = [];
+      job.existing = [];
       let code = -1;
       try {
         code = await runYtDlp(job, ytdlp.path, args);
@@ -1013,11 +1094,12 @@ async function runJob(job) {
         addLog(job, `[app error] ${error && error.message ? error.message : error}`);
       }
       job.proc = null;
+      if (settings.format === 'audio') removeAudioSources(job);
       if (job.cancelled) break;
 
-      const errorCount = job.log.slice(logStart).filter((line) => /^ERROR:/.test(line)).length;
+      const errorCount = job.errorLines.length;
       // In una playlist un elemento rotto non deve far fallire gli altri.
-      const partial = code !== 0 && wholePlaylist && job.playlistTotal > 1 && job.files.length > 0;
+      const partial = code !== 0 && job.manyItems && job.files.length > 0;
 
       if (code === 0 || partial) {
         // Alcuni siti (Twitch compreso) servono per qualche ora una VOD con
@@ -1058,11 +1140,13 @@ async function runJob(job) {
           job.warning = `${job.files.length} salvati, ${errorCount || 'alcuni'} non scaricabili (vedi il registro).`;
         } else if (drop.size) {
           job.warning = PART_WARNINGS[[...drop][0]];
+        } else if (!job.warning) {
+          job.warning = existingWarning(job);
         }
         break;
       }
 
-      failure = errorFromLog(job, logStart) || `yt-dlp exited with code ${code}`;
+      failure = lastError(job) || `yt-dlp exited with code ${code}`;
       addLog(job, `[app] Attempt failed: ${failure}`);
       const kind = errors.explain(failure, { url: job.url }).kind;
       const cookieSource = String(strategy.cookies || '');
@@ -1143,6 +1227,7 @@ async function runJob(job) {
         /* cartella già rimossa */
       }
     }
+    tempDirs.delete(tempDir);
     job.finishedAt = Date.now();
     emit(job, true);
     active -= 1;
@@ -1221,8 +1306,10 @@ async function start(payload) {
   if (!valid.length) throw new Error('Incolla almeno un link valido (http/https).');
   if (valid.length > 20) throw new Error('Al massimo 20 link alla volta.');
 
-  const created = [];
-  const add = (data) => created.push(publicJob(createJob({ settings, ...data })));
+  // Prima si leggono tutti i link, poi si riempie la coda: un link Spotify che
+  // non risponde non deve lasciare gli altri in coda senza farli partire.
+  const planned = [];
+  const add = (data) => planned.push({ settings, ...data });
 
   for (const url of valid) {
     const info = links.info(url);
@@ -1237,7 +1324,7 @@ async function start(payload) {
       // coda, senza il gruppo di playlist con dentro un elemento (1/1).
       const single = expanded.type === 'track' || expanded.tracks.length === 1;
       for (const track of expanded.tracks) {
-        if (created.length >= 200) break;
+        if (planned.length >= 200) break;
         add({
           url: track.url || url,
           target: spotify.searchQuery(track),
@@ -1257,12 +1344,12 @@ async function start(payload) {
     }
     // Un link che punta a una playlist va scaricato come playlist: con
     // --no-playlist yt-dlp non troverebbe nulla da fare.
-    const playlistLink = info.kind === 'playlist';
+    // Un canale e` una playlist a tutti gli effetti: senza la sua cartella i
+    // video finirebbero sparsi, e uno rotto farebbe risultare fallito tutto.
+    const playlistLink = info.kind === 'playlist' || info.kind === 'channel';
     // Con "Whole playlist" attivo anche un link video con ?list= diventa una
     // playlist: in quel caso i file vanno raggruppati nella stessa cartella.
-    const wantsPlaylist =
-      playlistLink ||
-      (Boolean(settings.playlist) && (info.hasPlaylist || info.kind === 'channel'));
+    const wantsPlaylist = playlistLink || (Boolean(settings.playlist) && info.hasPlaylist);
     const serviceLabel = info.serviceLabel || info.host || 'Sito';
     add({
       url,
@@ -1275,6 +1362,7 @@ async function start(payload) {
     });
   }
 
+  const created = planned.map((data) => publicJob(createJob(data)));
   schedule();
   return created;
 }
@@ -1321,6 +1409,13 @@ function shutdown() {
       killTree(job.proc);
     }
   }
+  for (const dir of tempDirs) {
+    try {
+      fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
+    } catch {
+      /* la pulizia all'avvio riprova */
+    }
+  }
 }
 
 function list() {
@@ -1363,6 +1458,9 @@ module.exports = {
   fallbackStrategies,
   optionalPart,
   handleLine,
+  removeAudioSources,
+  existingWarning,
+  safeFileName,
   titleFromUrl,
   usableTitle,
   installedBrowsers,

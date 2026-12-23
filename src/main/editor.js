@@ -110,6 +110,7 @@ function exportProject(project, outputPath, onProgress) {
   promise.cancel = () => {
     if (typeof inner.cancel === 'function') inner.cancel();
   };
+  promise.stopNow = () => inner.stopNow();
 
   return promise;
 }

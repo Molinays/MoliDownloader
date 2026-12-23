@@ -176,7 +176,7 @@ function info(rawUrl) {
       result.kind = 'video';
       return result;
     }
-    if (/^\/clip\//i.test(parsed.pathname) || /^clips\.twitch\.tv$/i.test(host)) {
+    if (/^\/(?:[^/]+\/)?clip\//i.test(parsed.pathname) || /^clips\.twitch\.tv$/i.test(host)) {
       result.kind = 'clip';
       return result;
     }

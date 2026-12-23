@@ -102,6 +102,8 @@ function read() {
   } catch {
     file = {};
   }
+  // Un file rovinato puo` contenere JSON valido ma inutile (null, un numero).
+  if (!file || typeof file !== 'object') file = {};
   stored = {};
   for (const key of KEYS) stored[key] = cleanDir(file[key]);
   for (const key of Object.keys(PREF_DEFAULTS)) stored[key] = cleanPref(key, file[key]);
@@ -111,7 +113,10 @@ function read() {
 function persist() {
   try {
     fs.mkdirSync(path.dirname(settingsFile()), { recursive: true });
-    fs.writeFileSync(settingsFile(), `${JSON.stringify(stored, null, 2)}\n`, 'utf8');
+    // Prima una copia: se il PC si spegne a meta` resta il file precedente.
+    const temporary = `${settingsFile()}.tmp`;
+    fs.writeFileSync(temporary, `${JSON.stringify(stored, null, 2)}\n`, 'utf8');
+    fs.renameSync(temporary, settingsFile());
   } catch {
     /* la scrittura non è critica: le impostazioni restano in memoria */
   }

@@ -381,7 +381,7 @@ async function run() {
     );
     assert.strictEqual(
       playlistArgs[playlistArgs.indexOf('-o') + 1],
-      '%(playlist_title)s/%(title)s.%(ext)s',
+      '%(playlist_title).90s/%(title).90s.%(ext)s',
       'la playlist non finisce nella sua cartella',
     );
     const albumArgs = downloader.buildArgs(
