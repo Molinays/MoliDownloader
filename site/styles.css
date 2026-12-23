@@ -594,7 +594,10 @@ h2 {
   .hero { grid-template-columns: 1fr; gap: 40px; padding-top: 56px; }
   h1 { font-size: 42px; }
   .grid-3 { grid-template-columns: 1fr; }
-  .nav { display: none; }
+  /* Le pagine restano raggiungibili anche da telefono: menu su una seconda riga. */
+  .top-inner { flex-wrap: wrap; gap: 0 12px; height: auto; padding-top: 9px; }
+  .top-inner .btn { margin-left: auto; }
+  .nav { order: 3; width: 100%; margin-left: 0; gap: 18px; padding: 10px 0; overflow-x: auto; white-space: nowrap; }
   .download-grid { grid-template-columns: 1fr; max-width: none; }
 }
 @media (max-width: 600px) {
@@ -605,9 +608,9 @@ h2 {
   h1 { font-size: 34px; }
   h2 { font-size: 26px; }
   .lead { font-size: 15.5px; }
-  .top-inner { gap: 12px; height: 56px; }
+  .wrap.top-inner { padding-top: 9px; }
   .brand-name { font-size: 14px; }
   .btn { height: 46px; }
-  .footer-inner { flex-direction: column; gap: 16px; }
+  .wrap.footer-inner { flex-direction: column; gap: 16px; padding-top: 26px; padding-bottom: 30px; }
   .strip-inner { padding: 14px 18px; }
 }

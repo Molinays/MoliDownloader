@@ -10,7 +10,7 @@
 The ultimate 100% local Windows suite to download from 1000+ sites, trim and edit your clips, and compress them with extreme GPU acceleration.
 
 [![Platform](https://img.shields.io/badge/Platform-Windows_10_%7C_11_(x64)-0078D6?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/Molinays/MoliDownloader/releases/latest)
-[![Version](https://img.shields.io/badge/Version-v5.0.1-2563EB?style=for-the-badge)](https://github.com/Molinays/MoliDownloader/releases/latest)
+[![Version](https://img.shields.io/badge/Version-v5.1.0-2563EB?style=for-the-badge)](https://github.com/Molinays/MoliDownloader/releases/latest)
 [![Engine](https://img.shields.io/badge/yt--dlp_%2B_FFmpeg-Native-1E293B?style=for-the-badge)](https://ffmpeg.org)
 [![License](https://img.shields.io/badge/License-MIT-10B981?style=for-the-badge)](LICENSE)
 
@@ -32,7 +32,18 @@ The ultimate 100% local Windows suite to download from 1000+ sites, trim and edi
 
 ---
 
-## What's new in 5.0
+## What's new in 5.1
+
+- **Your videos stay where they are.** Downloading the audio of a title you already had as a video used to delete that video. It no longer does.
+- **Complete playlists.** With long playlist or album names, every track now gets its own file.
+- **Cancel all.** One button stops a whole playlist or Spotify album, and cancelling a search frees its slot right away.
+- **More careful compression.** The app asks before replacing a file, keeps vertical videos at full size and accepts 10-bit sources with NVIDIA H.264.
+- **Safer.** Pop-ups and permissions are blocked while the app looks for a video, outside yt-dlp configuration files are ignored, and FFmpeg is checked against its published checksum.
+- **Twitch recordings** follow the quality you choose.
+
+---
+
+## What was new in 5.0
 
 - **TikTok works again.** TikTok now asks for a login even for public videos. The app finds a closed browser where you are signed in and uses that session by itself. Open browsers, whose cookies Windows keeps locked, are skipped instead of retried. If no browser has a session, press "Accedi a TikTok" once: the site opens in an app window and the download restarts by itself.
 - **Faster downloads.** The bundled yt-dlp is now the folder build, which starts in about 0.5 s instead of 1.6 s, and every link succeeds on the first try. Measured on real links: YouTube 8.4 s → 4.5 s, TikTok 15 s → 5.5 s, SoundCloud 6.4 s → 1.7 s.
